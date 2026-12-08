@@ -1,8 +1,8 @@
 """QuickBooks Online boundary.
 
 `FakeQuickBooks` records what would be sent, so the pipeline runs end to end with no
-credentials. The real client (OAuth2 against the Intuit sandbox) will implement the same
-two methods and drop in here. Nothing in this module pays anyone: bills are drafts that wait for
+credentials. `RealQuickBooks` (ap/qbo_client.py, OAuth2 in ap/qbo_auth.py, Intuit sandbox by default)
+implements the same two methods. Nothing in this module pays anyone: bills are drafts that wait for
 a person's approval.
 """
 
