@@ -26,6 +26,7 @@ def build_pipeline(tenant: str, model: str, reference: Path, no_parsers: bool = 
     from .costlog import CostLog
     from .extract import OllamaLLM, PipelineExtractor
     from .pipeline import Pipeline
+    from .rules import Policy
     from .qbo import FakeQuickBooks
     from .templates import TemplateStore
     from .tenant import TenantData
@@ -40,7 +41,8 @@ def build_pipeline(tenant: str, model: str, reference: Path, no_parsers: bool = 
     extractor = PipelineExtractor(OllamaLLM(model), cost, d / "cache" / "extract", templates=templates,
                                   identify=td.identify)
     pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl",
-                    store=ApprovalStore(tenant), post_checks=[sender_domain_check])
+                    store=ApprovalStore(tenant), post_checks=[sender_domain_check],
+                    policy=Policy.for_tenant(tenant, ROOT))
     return pipe, templates
 
 

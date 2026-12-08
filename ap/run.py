@@ -17,6 +17,7 @@ from .costlog import CostLog
 from .extract import OllamaLLM, PipelineExtractor
 from .pipeline import Pipeline
 from .qbo import FakeQuickBooks
+from .rules import Policy
 from .templates import TemplateStore
 from .tenant import TenantData
 
@@ -79,7 +80,8 @@ def main():
         # on the approval page; the queue is therefore always on with --qbo sandbox.
         from .approvals import ApprovalStore
         store = ApprovalStore(args.tenant, qbo=qbo if qbo_client is not None else None)
-    pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl", store=store)
+    pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl", store=store,
+                    policy=Policy.for_tenant(args.tenant, ROOT))  # tenants/<tenant>/policy.json, else defaults
 
     if args.source.startswith("folder:"):
         folder = Path(args.source[len("folder:"):]).expanduser()
