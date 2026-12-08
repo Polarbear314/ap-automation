@@ -48,6 +48,7 @@ SCHEMA = {
         "total": {"type": ["number", "null"]},
         "bank_name": {"type": ["string", "null"]},
         "bank_account": {"type": ["string", "null"]},
+        "bill_to": {"type": ["string", "null"], "description": "customer company name only"},
     },
     "required": ["doc_type", "vendor_name", "vendor_email", "invoice_number", "invoice_date", "due_date",
                  "po_number", "currency", "line_items", "subtotal", "tax", "total", "bank_name",
@@ -59,6 +60,7 @@ Rules:
 - Copy values exactly as printed. Do NOT correct arithmetic; "total" is the total printed on the page.
 - The vendor is the company that issued the document (not the "Bill to" customer). Copy its name
   exactly, character for character, including any unusual spelling.
+- "bill_to" is the customer company the document is addressed to (name only), or null.
 - Dates as YYYY-MM-DD. Use null for anything not present.
 - doc_type: "invoice", "credit_note" (credits/returns, negative amounts), "statement" (a list of
   prior invoices/balances, not a request to pay a new charge), or "other".
@@ -140,7 +142,7 @@ def from_json(d: dict) -> Extracted:
         invoice_date=d.get("invoice_date"), due_date=d.get("due_date"), po_number=d.get("po_number"),
         currency=d.get("currency") or "USD", line_items=items, subtotal=dec(d.get("subtotal")),
         tax=dec(d.get("tax")), total=dec(d.get("total")), bank_name=d.get("bank_name"),
-        bank_account=d.get("bank_account"))
+        bank_account=d.get("bank_account"), bill_to=d.get("bill_to"))
 
 
 def _printed(d: Decimal, text: str) -> bool:

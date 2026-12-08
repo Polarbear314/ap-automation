@@ -16,6 +16,7 @@ from .costlog import CostLog
 from .extract import OllamaLLM, PipelineExtractor
 from .pipeline import Pipeline
 from .qbo import FakeQuickBooks
+from .rules import Policy
 from .templates import TemplateStore
 from .tenant import TenantData
 
@@ -46,7 +47,8 @@ def main():
     tpl_path = (out if args.fresh else DATA_DIR) / "templates" / f"{args.tenant}.json"
     templates = None if args.no_parsers else TemplateStore(tpl_path)
     extractor = PipelineExtractor(OllamaLLM(args.model), cost, cache, templates=templates, identify=td.identify)
-    pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl")
+    pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl",
+                    policy=Policy.for_tenant(args.tenant, ROOT))  # tenants/<tenant>/policy.json, else defaults
 
     keys = [json.loads(l) for l in (args.testset / "answer_key.jsonl").open()]
     keys.sort(key=lambda a: a["received_at"])  # pipeline sees documents in arrival order

@@ -43,6 +43,7 @@ class Extracted:
     total: Decimal | None = None  # as printed on the document
     bank_name: str | None = None
     bank_account: str | None = None
+    bill_to: str | None = None  # customer the document is addressed to; None = not extracted
 
     def to_json(self) -> dict:
         d = asdict(self)

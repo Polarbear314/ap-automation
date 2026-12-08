@@ -13,6 +13,8 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from .models import LineItem, dec
+
 
 @dataclass
 class Vendor:
@@ -30,6 +32,8 @@ class Bill:
     invoice_date: str
     total: Decimal
     source: str  # history | processed
+    lines: list[LineItem] | None = None  # optional line-level history; None = not kept
+    held: bool = False  # held for a person (not yet approved); excluded from price baselines
 
 
 @dataclass
@@ -49,6 +53,17 @@ class TenantData:
         pos = {r["po_number"]: r for r in rows("purchase_orders.csv")}
         bills = [Bill(r["vendor_id"], r["invoice_number"], r["invoice_date"], Decimal(r["total"]), "history")
                  for r in rows("bill_history.csv")]
+        # Optional line-level history (tenant_id, vendor_id, invoice_number, description, quantity,
+        # unit_price, amount). Without it, line-level checks such as PRICE_CREEP simply skip.
+        if (folder / "bill_lines.csv").exists():
+            by_key = {(b.vendor_id, b.invoice_number): b for b in bills}
+            for r in rows("bill_lines.csv"):
+                b = by_key.get((r["vendor_id"], r["invoice_number"]))
+                if b is not None:
+                    if b.lines is None:
+                        b.lines = []
+                    b.lines.append(LineItem(r["description"], dec(r.get("quantity")), dec(r.get("unit_price")),
+                                            dec(r.get("amount"))))
         return cls(tenant_id, vendors, pos, bills)
 
     # ---------------------------------------------------------------- vendor matching
@@ -57,9 +72,23 @@ class TenantData:
         if not name:
             return "unknown", None
         n = _norm(name)
+        tricky = bool(unicode_tricks(name))
+
+        def exact(v):  # right name; still a lookalike if the email domain uses homoglyphs
+            if email and v.email and unicode_tricks(_domain(email)) and \
+                    _skeleton(_domain(email)) == _skeleton(_domain(v.email)):
+                return "lookalike", v
+            return "exact", v
+
+        for v in self.vendors.values():
+            if _plain(v.name) == _plain(name):
+                return exact(v)  # character-for-character the name on file (even if non-Latin)
+        for v in self.vendors.values():
+            if tricky and _skeleton(v.name) == _skeleton(name):
+                return "lookalike", v  # Cyrillic/Greek letters or invisible characters imitating a vendor
         for v in self.vendors.values():
             if _norm(v.name) == n:
-                return "exact", v
+                return ("lookalike", v) if tricky else exact(v)  # tricky chars stripped by _norm
         best, best_score = None, 0.0
         for v in self.vendors.values():
             if _skeleton(v.name) == _skeleton(name):
@@ -83,6 +112,10 @@ class TenantData:
         return None
 
 
+def _plain(s: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", s).casefold().split())
+
+
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).casefold()
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
@@ -90,10 +123,47 @@ def _norm(s: str) -> str:
 
 _CONFUSABLE = str.maketrans({"i": "l", "1": "l", "|": "l", "0": "o", "5": "s"})
 
+# Small confusables map: Cyrillic and Greek letters that render like Latin ones (lower-cased input).
+_HOMOGLYPHS = str.maketrans({
+    # Cyrillic
+    "а": "a", "в": "b", "е": "e", "ё": "e", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p",
+    "с": "c", "т": "t", "у": "y", "х": "x", "ѕ": "s", "і": "i", "ї": "i", "ј": "j", "һ": "h",
+    "ԁ": "d", "ԛ": "q", "ԝ": "w", "ӏ": "l", "ɡ": "g",
+    # Greek
+    "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p",
+    "τ": "t", "υ": "u", "χ": "x", "γ": "y", "ϲ": "c", "μ": "u",
+})
+# Invisible characters that can be slipped into a name or domain.
+_INVISIBLE = {"\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u180e"}
+
+
+def unicode_tricks(s: str | None) -> list[str]:
+    """Describe lookalike/invisible characters in s, e.g. ["Cyrillic 'а' (U+0430)"]. Empty if clean.
+
+    Accented Latin letters (café, Müller) are fine. Flags: invisible/format characters anywhere, and
+    Cyrillic/Greek letters mixed into otherwise-Latin text, or an IDN punycode label (xn--).
+    """
+    if not s:
+        return []
+    out = []
+    latin = any("LATIN" in unicodedata.name(c, "") for c in s if c.isalpha())
+    for c in dict.fromkeys(s):  # unique, in order
+        if c in _INVISIBLE or unicodedata.category(c) == "Cf":
+            out.append(f"invisible character U+{ord(c):04X}")
+        elif c.isalpha() and latin:
+            nm = unicodedata.name(c, "")
+            for script in ("CYRILLIC", "GREEK"):
+                if nm.startswith(script):
+                    out.append(f"{script.title()} '{c}' (U+{ord(c):04X})")
+    if re.search(r"(^|\.)xn--", s.lower()):
+        out.append("internationalized (punycode) domain")
+    return out
+
 
 def _skeleton(s: str) -> str:
-    """Fold characters that look alike so 'SuppIy' and 'Supply' compare equal."""
-    s = unicodedata.normalize("NFKC", s).lower().replace("rn", "m")
+    """Fold characters that look alike so 'SuppIy', 'Suppаy' (Cyrillic а) and 'Supply' compare equal."""
+    s = "".join(c for c in s if c not in _INVISIBLE and unicodedata.category(c) != "Cf")
+    s = unicodedata.normalize("NFKC", s).lower().translate(_HOMOGLYPHS).replace("rn", "m")
     return re.sub(r"[^a-z0-9]", "", s.translate(_CONFUSABLE))
 
 
