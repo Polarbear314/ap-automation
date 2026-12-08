@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS items (
     decided_by     TEXT,
     decided_at     TEXT,
     note           TEXT,
-    created_at     TEXT NOT NULL
+    created_at     TEXT NOT NULL,
+    doc_type       TEXT,
+    extracted_json TEXT                  -- extracted fields, so approval can create the QuickBooks entry
 );
 CREATE INDEX IF NOT EXISTS items_status ON items(status);
 """
@@ -68,11 +70,15 @@ class Item:
     decided_at: str | None
     note: str | None
     created_at: str
+    doc_type: str | None = None
+    extracted: dict | None = None
 
     @classmethod
     def from_row(cls, r: sqlite3.Row) -> "Item":
         d = dict(r)
         d["flags"] = json.loads(d.pop("flags_json") or "[]")
+        raw = d.pop("extracted_json", None)
+        d["extracted"] = json.loads(raw) if raw else None
         d.pop("source_key", None)
         return cls(**d)
 
@@ -82,12 +88,19 @@ def default_path(tenant: str) -> Path:
 
 
 class ApprovalStore:
-    def __init__(self, tenant: str, path: Path | None = None):
+    def __init__(self, tenant: str, path: Path | None = None, qbo=None):
+        """qbo: a QuickBooks client with creates_on_approval=True (the real client). When given, approving
+        a draft (or an overridden hold) creates the Bill / Vendor Credit in QuickBooks at that moment."""
         self.tenant = check_tenant(tenant)
         self.path = path or default_path(tenant)
+        self.qbo = qbo
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.executescript(SCHEMA)
+            cols = {r[1] for r in db.execute("PRAGMA table_info(items)")}
+            for col in ("doc_type", "extracted_json"):  # migrate stores created before these columns
+                if col not in cols:
+                    db.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
 
     def _db(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -104,11 +117,12 @@ class ApprovalStore:
         with self._db() as db:
             cur = db.execute(
                 "INSERT OR IGNORE INTO items (tenant_id, doc_id, source_key, vendor, vendor_id, invoice_number,"
-                " total, action, flags_json, qbo_ref, qbo_ledger, pdf_path, sender, created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " total, action, flags_json, qbo_ref, qbo_ledger, pdf_path, sender, created_at, doc_type,"
+                " extracted_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r.tenant_id, r.doc_id, source_key, ex.vendor_name, r.vendor_id, ex.invoice_number,
                  None if ex.total is None else str(ex.total), r.action, json.dumps(flags), r.qbo_ref,
-                 qbo_ledger, r.file, (r.meta or {}).get("from"), _now()))
+                 qbo_ledger, r.file, (r.meta or {}).get("from"), _now(), ex.doc_type,
+                 json.dumps(ex.to_json())))
             return cur.lastrowid if cur.rowcount else None
 
     def decide(self, item_id: int, decision: str, decided_by: str, note: str = "") -> Item:
@@ -123,14 +137,37 @@ class ApprovalStore:
             raise DecisionError(f"item already {item.status}")
         if decision == "approved" and item.action == "hold" and not note:
             raise DecisionError("approving a held item requires a note explaining why the flags are overridden")
+        qbo_ref = item.qbo_ref
+        if decision == "approved" and self.qbo is not None and qbo_ref is None:
+            qbo_ref = self._create_in_qbo(item)  # raises DecisionError and leaves the item pending on failure
         with self._db() as db:
-            cur = db.execute("UPDATE items SET status=?, decided_by=?, decided_at=?, note=? "
-                             "WHERE id=? AND status='pending'", (decision, decided_by, _now(), note or None, item_id))
+            cur = db.execute("UPDATE items SET status=?, decided_by=?, decided_at=?, note=?, qbo_ref=? "
+                             "WHERE id=? AND status='pending'",
+                             (decision, decided_by, _now(), note or None, qbo_ref, item_id))
             if cur.rowcount != 1:
                 raise DecisionError("item was decided concurrently")
         item = self.get(item_id)
         record_decision_in_qbo(item)
         return item
+
+    def _create_in_qbo(self, item: "Item") -> str:
+        """Create the QuickBooks entry for an approved item. Creating a Bill never pays anyone."""
+        from .extract import from_json
+        if not item.vendor_id:
+            raise DecisionError("this vendor isn't in the vendor master; set it up in QuickBooks first")
+        if not item.extracted:
+            raise DecisionError("no extracted fields stored for this item; reprocess the document")
+        ex = from_json(item.extracted)
+        credit = item.action == "draft_vendor_credit" or (item.action == "hold" and ex.doc_type == "credit_note")
+        if not credit and ex.doc_type != "invoice":
+            raise DecisionError(f"nothing to create in QuickBooks for a {ex.doc_type}")
+        try:
+            make = self.qbo.create_vendor_credit if credit else self.qbo.create_bill
+            return make(item.tenant_id, item.vendor_id, ex, Path(item.pdf_path or ""))
+        except DecisionError:
+            raise
+        except Exception as e:  # QuickBooks error: keep the item pending so it can be retried
+            raise DecisionError(f"QuickBooks rejected it, item left pending: {e}") from e
 
     # ------------------------------------------------------------------ reads
     def get(self, item_id: int) -> Item | None:

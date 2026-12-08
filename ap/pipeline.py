@@ -54,7 +54,12 @@ class Pipeline:
             action = "draft_bill"
 
         ref = None
-        if action == "draft_bill":
+        deferred = getattr(self.qbo, "creates_on_approval", False)
+        if deferred and self.store is None:
+            raise RuntimeError("This QuickBooks client creates entries only on approval; pass an approval store.")
+        if deferred:
+            pass  # real QuickBooks: the approval store creates the bill/credit when a person approves
+        elif action == "draft_bill":
             ref = self.qbo.create_bill(tid, vendor_id, ex, path)
         elif action == "draft_vendor_credit":
             ref = self.qbo.create_vendor_credit(tid, vendor_id, ex, path)

@@ -89,6 +89,12 @@ not how it does on real invoices.
 By default the pipeline uses `FakeQuickBooks` and needs no account. To create real Bills in an Intuit
 **sandbox** company:
 
+> **Bills are created only when a person approves.** QuickBooks has no draft state: a created Bill is
+> immediately an open payable on the books. So with `--qbo sandbox` the pipeline only queues invoices, and
+> the Bill or Vendor Credit is created when someone clicks Approve on the approval page
+> (`python -m ap.approve_server --tenant <id> --qbo sandbox`). If QuickBooks rejects it, the item stays
+> pending. Paying a bill is always a separate manual step in QuickBooks; this code has no payment calls.
+
 1. **Developer account and sandbox company (you do this yourself).** Sign up at
    [developer.intuit.com](https://developer.intuit.com), create an app with the **Accounting** scope, and
    create a sandbox (test) company from your developer dashboard. No real books are touched.

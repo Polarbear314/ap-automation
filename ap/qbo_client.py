@@ -186,7 +186,13 @@ def _money(d: Decimal | None) -> float:
 
 # ------------------------------------------------------------------------------------------ RealQuickBooks
 class RealQuickBooks:
-    """Bills and vendor credits in QuickBooks Online. Same interface as FakeQuickBooks."""
+    """Bills and vendor credits in QuickBooks Online. Same interface as FakeQuickBooks.
+
+    QuickBooks has no draft state: a created Bill is immediately an open payable on the books. So the
+    pipeline never calls this at processing time; the approval store calls it when a person approves.
+    """
+
+    creates_on_approval = True
 
     def __init__(self, client: QBOClient, config: TenantQBOConfig, vendor_names: dict[str, str] | None = None):
         self.c, self.cfg = client, config

@@ -74,9 +74,11 @@ def main():
     else:
         qbo = FakeQuickBooks(out / "quickbooks_fake.jsonl")
     store = None
-    if args.queue:
+    if args.queue or qbo_client is not None:
+        # Real QuickBooks has no draft bills, so entries are created only when a person approves them
+        # on the approval page; the queue is therefore always on with --qbo sandbox.
         from .approvals import ApprovalStore
-        store = ApprovalStore(args.tenant)
+        store = ApprovalStore(args.tenant, qbo=qbo if qbo_client is not None else None)
     pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl", store=store)
 
     if args.source.startswith("folder:"):

@@ -291,10 +291,25 @@ def main(argv=None):
     p.add_argument("--tenant", required=True)
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--user", default=getpass.getuser(), help="name recorded as decided_by")
+    p.add_argument("--qbo", choices=["fake", "sandbox"], default="fake",
+                   help="sandbox: approving creates the Bill / Vendor Credit in the Intuit sandbox (never pays)")
+    p.add_argument("--vendors", type=Path, default=ROOT / "testset" / "data" / "vendors.csv",
+                   help="vendor master CSV used to map vendor ids to QuickBooks vendors (with --qbo sandbox)")
     p.add_argument("--pdf-root", type=Path, action="append", default=[],
                    help="extra folder PDFs may be served from (default: data dir and test set)")
     args = p.parse_args(argv)
-    store = ApprovalStore(check_tenant(args.tenant))
+    qbo = None
+    if args.qbo == "sandbox":
+        import csv
+        from .qbo_auth import Settings, TokenStore, load_dotenv
+        from .qbo_client import QBOClient, RealQuickBooks, TenantQBOConfig
+        load_dotenv()
+        settings = Settings.from_env(force_env="sandbox")
+        client = QBOClient(settings, TokenStore(args.tenant, settings.token_dir))
+        with args.vendors.open() as f:
+            names = {r["vendor_id"]: r["name"] for r in csv.DictReader(f) if r["tenant_id"] == args.tenant}
+        qbo = RealQuickBooks(client, TenantQBOConfig.load(args.tenant, settings.token_dir), names)
+    store = ApprovalStore(check_tenant(args.tenant), qbo=qbo)
     app = App(store, args.user, [data_dir(), ROOT / "testset" / "data" / "invoices", *args.pdf_root])
     srv = make_server(app, args.port)
     port = srv.server_address[1]
