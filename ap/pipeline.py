@@ -19,11 +19,17 @@ from .tenant import Bill, TenantData
 
 class Pipeline:
     def __init__(self, td: TenantData, extractor: PipelineExtractor, qbo: QuickBooks, cost: CostLog,
-                 approvals: Path, policy: Policy | None = None):
+                 approvals: Path, policy: Policy | None = None, store=None, post_checks=()):
         self.td, self.extractor, self.qbo, self.cost = td, extractor, qbo, cost
         self.approvals, self.policy = approvals, policy or Policy()
+        # Optional sqlite approval queue (ap.approvals.ApprovalStore); approvals.jsonl is always written too.
+        self.store = store
+        # Extra checks run after the rules: f(ex, vendor_id, td, meta) -> list[Flag]. Kept outside rules.py.
+        self.post_checks = list(post_checks)
 
-    def process(self, doc_id: str, path: Path) -> Result:
+    def process(self, doc_id: str, path: Path, meta: dict | None = None, source_key: str | None = None) -> Result:
+        """meta: source info (e.g. email from/subject); source_key: dedupe key for the approval store."""
+        meta = meta or {}
         tid = self.td.tenant_id
         t0 = time.perf_counter()
         text, text_method = pdf_text(path)
@@ -33,6 +39,8 @@ class Pipeline:
 
         t0 = time.perf_counter()
         vendor_id, flags = run_rules(ex, text, self.td, self.policy)
+        for check in self.post_checks:
+            flags += check(ex, vendor_id, self.td, meta)
         self.cost.log(tid, doc_id, "rules", "deterministic", ms=_ms(t0))
 
         blocking = [f for f in flags if f.blocking]
@@ -65,12 +73,12 @@ class Pipeline:
                 store.add(tpl)
                 self.cost.log(tid, doc_id, "learn_template", f"template:{vendor_id}")
 
-        result = Result(doc_id, tid, str(path), text_method, method, ex, vendor_id, flags, action, ref)
+        result = Result(doc_id, tid, str(path), text_method, method, ex, vendor_id, flags, action, ref, meta)
         if action != "ignore":
-            self._queue_for_person(result)
+            self._queue_for_person(result, source_key)
         return result
 
-    def _queue_for_person(self, r: Result):
+    def _queue_for_person(self, r: Result, source_key: str | None = None):
         """Every draft and every hold goes to a person. Nothing is paid automatically."""
         item = {"doc_id": r.doc_id, "tenant_id": r.tenant_id, "action": r.action, "qbo_ref": r.qbo_ref,
                 "vendor": r.extracted.vendor_name, "invoice_number": r.extracted.invoice_number,
@@ -79,6 +87,9 @@ class Pipeline:
         self.approvals.parent.mkdir(parents=True, exist_ok=True)
         with self.approvals.open("a") as f:
             f.write(json.dumps(item) + "\n")
+        if self.store is not None:
+            ledger = getattr(self.qbo, "out", None)  # FakeQuickBooks ledger, so decisions are recorded there
+            self.store.add(r, source_key=source_key, qbo_ledger=str(ledger) if ledger else None)
 
 
 def _ms(t0: float) -> int:

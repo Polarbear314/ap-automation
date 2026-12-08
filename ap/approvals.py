@@ -1,0 +1,180 @@
+"""Approval queue: one sqlite file per tenant in the data directory (outside OneDrive).
+
+Every draft and every hold becomes a row with status "pending". A person approves or rejects it on
+the approval page (`ap.approve_server`). Approving NEVER pays anyone: it only marks the draft as
+approved, in this store and in the QuickBooks boundary (see `record_decision_in_qbo`).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .config import check_tenant, data_dir
+from .models import Result
+
+ACTIONS = ("draft_bill", "draft_vendor_credit", "hold")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id      TEXT NOT NULL,
+    doc_id         TEXT NOT NULL,
+    source_key     TEXT UNIQUE,          -- dedupe key (e.g. message-id + attachment index)
+    vendor         TEXT,
+    vendor_id      TEXT,
+    invoice_number TEXT,
+    total          TEXT,
+    action         TEXT NOT NULL,        -- draft_bill | draft_vendor_credit | hold
+    flags_json     TEXT NOT NULL,        -- [{"code","reason","blocking"}]
+    qbo_ref        TEXT,
+    qbo_ledger     TEXT,                 -- fake ledger path, when the fake QuickBooks client is used
+    pdf_path       TEXT,
+    sender         TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
+    decided_by     TEXT,
+    decided_at     TEXT,
+    note           TEXT,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS items_status ON items(status);
+"""
+
+
+class DecisionError(ValueError):
+    """A decision that is not allowed (unknown item, already decided, hold approved without a note)."""
+
+
+@dataclass
+class Item:
+    id: int
+    tenant_id: str
+    doc_id: str
+    vendor: str | None
+    vendor_id: str | None
+    invoice_number: str | None
+    total: str | None
+    action: str
+    flags: list[dict]
+    qbo_ref: str | None
+    qbo_ledger: str | None
+    pdf_path: str | None
+    sender: str | None
+    status: str
+    decided_by: str | None
+    decided_at: str | None
+    note: str | None
+    created_at: str
+
+    @classmethod
+    def from_row(cls, r: sqlite3.Row) -> "Item":
+        d = dict(r)
+        d["flags"] = json.loads(d.pop("flags_json") or "[]")
+        d.pop("source_key", None)
+        return cls(**d)
+
+
+def default_path(tenant: str) -> Path:
+    return data_dir() / "approvals" / f"{check_tenant(tenant)}.sqlite"
+
+
+class ApprovalStore:
+    def __init__(self, tenant: str, path: Path | None = None):
+        self.tenant = check_tenant(tenant)
+        self.path = path or default_path(tenant)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.executescript(SCHEMA)
+
+    def _db(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        return db
+
+    # ------------------------------------------------------------------ writes
+    def add(self, r: Result, *, source_key: str | None = None, qbo_ledger: str | None = None) -> int | None:
+        """Queue a pipeline result. Returns the new id, or None if source_key was already queued."""
+        if r.action not in ACTIONS:
+            raise ValueError(f"not a queueable action: {r.action}")
+        flags = [{"code": f.code, "reason": f.reason, "blocking": f.blocking} for f in r.flags]
+        ex = r.extracted
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT OR IGNORE INTO items (tenant_id, doc_id, source_key, vendor, vendor_id, invoice_number,"
+                " total, action, flags_json, qbo_ref, qbo_ledger, pdf_path, sender, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (r.tenant_id, r.doc_id, source_key, ex.vendor_name, r.vendor_id, ex.invoice_number,
+                 None if ex.total is None else str(ex.total), r.action, json.dumps(flags), r.qbo_ref,
+                 qbo_ledger, r.file, (r.meta or {}).get("from"), _now()))
+            return cur.lastrowid if cur.rowcount else None
+
+    def decide(self, item_id: int, decision: str, decided_by: str, note: str = "") -> Item:
+        """Approve or reject a pending item. Approving a HOLD requires a note explaining the override."""
+        if decision not in ("approved", "rejected"):
+            raise DecisionError("decision must be 'approved' or 'rejected'")
+        note = (note or "").strip()[:2000]
+        item = self.get(item_id)
+        if item is None:
+            raise DecisionError("no such item")
+        if item.status != "pending":
+            raise DecisionError(f"item already {item.status}")
+        if decision == "approved" and item.action == "hold" and not note:
+            raise DecisionError("approving a held item requires a note explaining why the flags are overridden")
+        with self._db() as db:
+            cur = db.execute("UPDATE items SET status=?, decided_by=?, decided_at=?, note=? "
+                             "WHERE id=? AND status='pending'", (decision, decided_by, _now(), note or None, item_id))
+            if cur.rowcount != 1:
+                raise DecisionError("item was decided concurrently")
+        item = self.get(item_id)
+        record_decision_in_qbo(item)
+        return item
+
+    # ------------------------------------------------------------------ reads
+    def get(self, item_id: int) -> Item | None:
+        with self._db() as db:
+            r = db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        return Item.from_row(r) if r else None
+
+    def pending(self) -> list[Item]:
+        """Held items first (they need the most attention), then drafts; oldest first within each."""
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM items WHERE status='pending' "
+                              "ORDER BY CASE action WHEN 'hold' THEN 0 ELSE 1 END, id").fetchall()
+        return [Item.from_row(r) for r in rows]
+
+    def decided(self, limit: int = 20) -> list[Item]:
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM items WHERE status!='pending' ORDER BY decided_at DESC, id DESC "
+                              "LIMIT ?", (limit,)).fetchall()
+        return [Item.from_row(r) for r in rows]
+
+    def all(self) -> list[Item]:
+        with self._db() as db:
+            return [Item.from_row(r) for r in db.execute("SELECT * FROM items ORDER BY id").fetchall()]
+
+
+def record_decision_in_qbo(item: Item) -> None:
+    """Tell the QuickBooks boundary about a decision. This never pays anyone.
+
+    Fake client: append a status event ("approved" / "rejected") for the draft's ref to the fake ledger.
+    TODO(real QBO client): when the real QuickBooks client lands, call it here to mark the draft bill /
+    vendor credit approved (e.g. a memo/custom field or moving it to the approved state), or to
+    void/delete a rejected draft. For an approved HOLD (no draft exists yet) the real client should
+    create the draft at this point. Payment stays a separate, manual step.
+    """
+    if not item.qbo_ledger:
+        return
+    ledger = Path(item.qbo_ledger)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"event": "decision", "ref": item.qbo_ref, "tenant_id": item.tenant_id, "doc_id": item.doc_id,
+           "status": item.status, "decided_by": item.decided_by, "decided_at": item.decided_at,
+           "note": item.note, "paid": False}
+    with ledger.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")

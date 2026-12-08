@@ -35,6 +35,10 @@ def main():
     ap.add_argument("--fresh", action="store_true",
                     help="ignore the shared extraction cache and start with no parsers (measures true token use)")
     ap.add_argument("--no-parsers", action="store_true", help="disable learned parsers (LLM for everything)")
+    ap.add_argument("--source", default="testset",
+                    help="testset (default) or folder:<path> to process every PDF in a folder, by name")
+    ap.add_argument("--queue", action="store_true",
+                    help="also add items to the sqlite approval store used by ap.approve_server")
     args = ap.parse_args()
 
     out = args.out or DATA_DIR / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -46,10 +50,19 @@ def main():
     tpl_path = (out if args.fresh else DATA_DIR) / "templates" / f"{args.tenant}.json"
     templates = None if args.no_parsers else TemplateStore(tpl_path)
     extractor = PipelineExtractor(OllamaLLM(args.model), cost, cache, templates=templates, identify=td.identify)
-    pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl")
+    store = None
+    if args.queue:
+        from .approvals import ApprovalStore
+        store = ApprovalStore(args.tenant)
+    pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl",
+                    store=store)
 
-    keys = [json.loads(l) for l in (args.testset / "answer_key.jsonl").open()]
-    keys.sort(key=lambda a: a["received_at"])  # pipeline sees documents in arrival order
+    if args.source.startswith("folder:"):
+        folder = Path(args.source[len("folder:"):]).expanduser()
+        keys = [{"doc_id": p.stem, "file": p.resolve()} for p in sorted(folder.glob("*.pdf"))]
+    else:
+        keys = [json.loads(l) for l in (args.testset / "answer_key.jsonl").open()]
+        keys.sort(key=lambda a: a["received_at"])  # pipeline sees documents in arrival order
     if args.limit:
         keys = keys[: args.limit]
 

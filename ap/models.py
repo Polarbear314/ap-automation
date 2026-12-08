@@ -72,6 +72,7 @@ class Result:
     flags: list[Flag]
     action: str  # draft_bill | draft_vendor_credit | hold | ignore
     qbo_ref: str | None = None
+    meta: dict = field(default_factory=dict)  # source info, e.g. email from/subject/message_id
 
     @property
     def should_create_bill(self) -> bool:
@@ -83,4 +84,5 @@ class Result:
             "text_method": self.text_method, "extract_method": self.extract_method,
             "vendor_id": self.vendor_id, "action": self.action, "qbo_ref": self.qbo_ref,
             "flags": [asdict(f) for f in self.flags], "extracted": self.extracted.to_json(),
+            **({"meta": self.meta} if self.meta else {}),
         }
