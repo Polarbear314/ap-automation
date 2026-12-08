@@ -1,6 +1,6 @@
 """A tenant's reference data (vendor master, POs, bill history) and vendor matching.
 
-In production this comes from the tenant's QuickBooks company; for now it loads the test-set CSVs.
+Loads from the test-set CSVs (`from_csvs`) or from the tenant's QuickBooks company (`from_qbo`).
 """
 
 from __future__ import annotations
@@ -50,6 +50,14 @@ class TenantData:
         bills = [Bill(r["vendor_id"], r["invoice_number"], r["invoice_date"], Decimal(r["total"]), "history")
                  for r in rows("bill_history.csv")]
         return cls(tenant_id, vendors, pos, bills)
+
+    @classmethod
+    def from_qbo(cls, tenant_id: str, client, vendor_map: dict[str, str] | None = None,
+                 vendor_master: Path | None = None, bills_since_days: int = 400) -> "TenantData":
+        """Vendors, open POs and recent bills from QuickBooks (see ap/qbo_client.py). Bank details and
+        requires_po still come from our own vendor master CSV: QuickBooks doesn't expose full bank accounts."""
+        from .qbo_client import load_tenant_from_qbo
+        return load_tenant_from_qbo(tenant_id, client, vendor_map, vendor_master, bills_since_days)
 
     # ---------------------------------------------------------------- vendor matching
     def match_vendor(self, name: str | None, email: str | None) -> tuple[str, Vendor | None]:

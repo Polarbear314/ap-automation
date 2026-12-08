@@ -2,6 +2,7 @@
 
     .venv/bin/python -m ap.run                       # writes ~/.cache/ap_automation/runs/<timestamp>/
     .venv/bin/python -m ap.run --model gemma4:e4b --limit 5
+    .venv/bin/python -m ap.run --qbo sandbox --limit 3   # real Bills in your Intuit sandbox company
 """
 
 from __future__ import annotations
@@ -35,18 +36,40 @@ def main():
     ap.add_argument("--fresh", action="store_true",
                     help="ignore the shared extraction cache and start with no parsers (measures true token use)")
     ap.add_argument("--no-parsers", action="store_true", help="disable learned parsers (LLM for everything)")
+    ap.add_argument("--qbo", choices=["fake", "sandbox"], default="fake",
+                    help="fake: write quickbooks_fake.jsonl (default). sandbox: create Bills in the Intuit sandbox")
+    ap.add_argument("--ref-data", choices=["csv", "qbo"], default="csv",
+                    help="where vendors/POs/bill history come from (qbo needs --qbo sandbox)")
     args = ap.parse_args()
+    if args.ref_data == "qbo" and args.qbo != "sandbox":
+        ap.error("--ref-data qbo needs --qbo sandbox")
 
     out = args.out or DATA_DIR / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     cost = CostLog(out / "cost.jsonl")
-    td = TenantData.from_csvs(args.tenant, args.testset)
+    qbo_client = qbo_cfg = None
+    if args.qbo == "sandbox":
+        from .qbo_auth import Settings, TokenStore, load_dotenv
+        from .qbo_client import QBOClient, TenantQBOConfig
+        load_dotenv()
+        settings = Settings.from_env(force_env="sandbox")  # this flag never touches a production company
+        qbo_client = QBOClient(settings, TokenStore(args.tenant, settings.token_dir))
+        qbo_cfg = TenantQBOConfig.load(args.tenant, settings.token_dir)
+    if args.ref_data == "qbo":
+        td = TenantData.from_qbo(args.tenant, qbo_client, qbo_cfg.vendor_map, args.testset / "vendors.csv")
+    else:
+        td = TenantData.from_csvs(args.tenant, args.testset)
     cache = out / "cache" if args.fresh else DATA_DIR / "cache" / "extract"
     # Parsers persist per tenant across runs; a fresh run starts with an empty store inside the run folder.
     tpl_path = (out if args.fresh else DATA_DIR) / "templates" / f"{args.tenant}.json"
     templates = None if args.no_parsers else TemplateStore(tpl_path)
     extractor = PipelineExtractor(OllamaLLM(args.model), cost, cache, templates=templates, identify=td.identify)
-    pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl")
+    if qbo_client is not None:
+        from .qbo_client import RealQuickBooks
+        qbo = RealQuickBooks(qbo_client, qbo_cfg, {vid: v.name for vid, v in td.vendors.items()})
+    else:
+        qbo = FakeQuickBooks(out / "quickbooks_fake.jsonl")
+    pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl")
 
     keys = [json.loads(l) for l in (args.testset / "answer_key.jsonl").open()]
     keys.sort(key=lambda a: a["received_at"])  # pipeline sees documents in arrival order
