@@ -26,7 +26,8 @@ MAD_SCALE = Decimal("1.4826")  # MAD x 1.4826 estimates the standard deviation f
 @dataclass
 class Policy:
     # --- PO / arithmetic
-    po_tolerance: Decimal = Decimal("0.05")  # invoice may exceed PO by 5%
+    po_tolerance: Decimal = Decimal("0.05")  # invoice (or all bills on a PO together) may exceed it by 5%
+    contract_tolerance: Decimal = Decimal("0.005")  # unit price vs. a contract price written on an open PO
     math_tolerance: Decimal = Decimal("0.02")  # rounding slack, in dollars
     # --- duplicates
     dup_window_days: int = 3  # same vendor + same total within N days = possible duplicate
@@ -211,13 +212,27 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
         po = td.pos.get(ex.po_number.strip())
         if po is None:
             flag("PO_NOT_FOUND", f"PO {ex.po_number} does not exist.")
-        elif ex.total is not None:
+        else:
+            if (po.get("status") or "open").strip().lower() == "closed":
+                flag("PO_CLOSED", f"PO {ex.po_number} is closed; new charges need a new or reopened PO.")
             if vendor_id and po["vendor_id"] != vendor_id:
                 flag("PO_NOT_FOUND", f"PO {ex.po_number} belongs to a different vendor.")
-            limit = Decimal(po["amount"]) * (1 + policy.po_tolerance)
-            if ex.total > limit:
-                pct = (ex.total / Decimal(po["amount"]) - 1) * 100
-                flag("AMOUNT_EXCEEDS_PO", f"Total {ex.total} is {pct:.0f}% over PO amount {po['amount']}.")
+            if ex.total is not None:
+                amount = Decimal(po["amount"])
+                limit = amount * (1 + policy.po_tolerance)
+                # earlier bills against the same PO (approved/paid, or waiting with no hold) count too
+                prior = [b for b in td.bills if b.po_number and b.po_number == ex.po_number.strip()
+                         and not b.held and _invno(b.invoice_number) != _invno(ex.invoice_number or "")]
+                billed = sum((b.total for b in prior), Decimal(0))
+                if ex.total > limit:
+                    pct = (ex.total / amount - 1) * 100
+                    flag("AMOUNT_EXCEEDS_PO", f"Total {ex.total} is {pct:.0f}% over PO amount {po['amount']}.")
+                elif billed + ex.total > limit:
+                    pct = ((billed + ex.total) / amount - 1) * 100
+                    refs = ", ".join(b.invoice_number for b in prior)
+                    flag("AMOUNT_EXCEEDS_PO", f"With earlier bills on PO {ex.po_number} ({refs}: {billed}), "
+                                              f"{billed + ex.total} has been billed, {pct:.0f}% over the PO "
+                                              f"amount {po['amount']}.")
     elif vendor and vendor.requires_po and status == "exact":
         flag("PO_MISSING", f"{vendor.name} requires a PO and none is on the invoice.")
 
@@ -255,7 +270,8 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
 
     # --- unit prices creeping up (only when line-level history exists)
     if d0 and ex.line_items:
-        reasons = _price_creep(ex, vendor_id, history, d0, policy)
+        reasons = _contract_prices(ex, vendor_id, td, d0, policy)
+        reasons += _price_creep(ex, vendor_id, history, d0, policy)
         if reasons:
             flag("PRICE_CREEP", "; ".join(reasons) + ".")
 
@@ -381,6 +397,49 @@ def _price_creep(ex: Extracted, vendor_id: str, history: list[Bill], d0: date, p
 
 def _priced(li: LineItem) -> bool:
     return li.quantity is not None and li.unit_price is not None and li.unit_price > 0
+
+
+_CONTRACT = re.compile(
+    r"(?P<item>[^;,.]*?)\s+at\s+(?:a\s+)?(?:contract(?:ed)?\s+price\s+(?:of\s+)?)?\$(?P<price>[\d,]+\.\d{2,4})"
+    r"\s*/\s*(?P<unit>[a-z]+)(?:[^;]*?\bthrough\s+(?P<until>\d{4}-\d{2}-\d{2}))?", re.I)
+
+
+def contract_prices(po: dict) -> list[dict]:
+    """Unit prices a PO states in its description, e.g. "all-purpose flour 50-lb (AP-50) at contract price
+    $38.50/bag fixed through 2026-12-31" -> [{item, unit_price, until}]."""
+    out = []
+    for m in _CONTRACT.finditer(po.get("description") or ""):
+        item = re.sub(r"\([^)]*\)", " ", m.group("item"))  # drop "(AP-50)" style codes
+        item = re.split(r"[-:]\s", item)[-1]  # text after "Blanket PO ... - "
+        if _desc_key(item):
+            out.append({"item": item.strip(), "unit_price": Decimal(m.group("price").replace(",", "")),
+                        "until": _date(m.group("until")) if m.group("until") else None})
+    return out
+
+
+def _contract_prices(ex: Extracted, vendor_id: str, td, d0: date, p: Policy) -> list[str]:
+    """A unit price above the price fixed on one of this vendor's open POs (in force on the invoice date)."""
+    out = []
+    for po in td.pos.values():
+        if po.get("vendor_id") != vendor_id or (po.get("status") or "open").lower() == "closed":
+            continue
+        issued = _date(po.get("issued_date")) or date.min
+        for c in contract_prices(po):
+            if not (issued <= d0 and (c["until"] is None or d0 <= c["until"])):
+                continue
+            want = set(_desc_key(c["item"]).split())
+            for li in ex.line_items:
+                if not _priced(li) or _agreed(vendor_id, li, d0, p):
+                    continue
+                if _lumped(li) and li.unit_price >= c["unit_price"] * Decimal("1.9"):
+                    continue  # "1 x amount" worth several units: the quantity wasn't read, not a price
+                if want <= set(_desc_key(li.description).split()) and \
+                        li.unit_price > c["unit_price"] * (1 + p.contract_tolerance):
+                    rise = (li.unit_price / c["unit_price"] - 1) * 100
+                    until = f" through {c['until']}" if c["until"] else ""
+                    out.append(f"'{li.description}' billed at {li.unit_price}, {rise:.1f}% above the contract price "
+                               f"{c['unit_price']} on PO {po['po_number']}{until}")
+    return out
 
 
 def _lumped(li: LineItem) -> bool:

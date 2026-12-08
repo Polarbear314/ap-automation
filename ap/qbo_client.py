@@ -347,14 +347,15 @@ def fetch_vendors(c: QBOClient) -> list[dict]:
 
 
 def fetch_open_pos(c: QBOClient) -> list[dict]:
-    """PurchaseOrders with POStatus == Open. POStatus isn't marked filterable in the docs, so filter in code."""
+    """All PurchaseOrders, with status open/closed, so an invoice citing a closed PO is flagged PO_CLOSED
+    rather than PO_NOT_FOUND. The memo is kept: it may state contract prices ("... at $38.50/bag")."""
     out = []
     for p in c.query("select * from PurchaseOrder"):
-        if p.get("POStatus", "Open") != "Open":
-            continue
         out.append({"po_number": p.get("DocNumber") or str(p["Id"]),
                     "qbo_vendor_id": str((p.get("VendorRef") or {}).get("value", "")),
-                    "amount": str(p.get("TotalAmt", "0")), "issued_date": p.get("TxnDate", ""), "status": "open"})
+                    "amount": str(p.get("TotalAmt", "0")), "issued_date": p.get("TxnDate", ""),
+                    "status": str(p.get("POStatus", "Open")).lower(),
+                    "description": p.get("Memo") or p.get("PrivateNote") or ""})
     return out
 
 
@@ -389,10 +390,11 @@ def load_tenant_from_qbo(tenant_id: str, c: QBOClient, vendor_map: dict[str, str
         vid = ours(v["qbo_id"])
         m = local.get(vid, {})
         vendors[vid] = Vendor(vid, v["name"], v["email"] or m.get("email", ""), m.get("bank_account", ""),
-                              m.get("requires_po") == "True")
+                              str(m.get("requires_po", "")).strip().lower() in ("true", "yes", "1", "y"))
     pos = {p["po_number"]: {"po_number": p["po_number"], "tenant_id": tenant_id,
                             "vendor_id": ours(p["qbo_vendor_id"]), "amount": p["amount"],
-                            "issued_date": p["issued_date"], "status": p["status"]} for p in fetch_open_pos(c)}
+                            "issued_date": p["issued_date"], "status": p["status"],
+                            "description": p.get("description", "")} for p in fetch_open_pos(c)}
     bills = [Bill(ours(b["qbo_vendor_id"]), b["doc_number"], b["txn_date"], Decimal(b["total"]), "history")
              for b in fetch_recent_bills(c, date.today() - timedelta(days=bills_since_days))]
     return TenantData(tenant_id, vendors, pos, bills)

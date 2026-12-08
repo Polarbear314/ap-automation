@@ -177,3 +177,47 @@ def test_repeated_value_that_disagrees_goes_to_the_llm():
     t = learn(LETTER, _letter_ex(), "V1", "Selby Equipment", "text")
     nxt = LETTER.replace("# SFE-311", "# SFE-342")  # remittance line still quotes SFE-311
     assert t.apply(nxt) is None
+
+
+# ---------------------------------------------------------------- PO status, cumulative PO spend, contract prices
+def _po_td(pos, bills=()):
+    from ap.tenant import Bill  # noqa: F401
+    t = td()
+    t.pos = {p["po_number"]: p for p in pos}
+    t.bills = list(bills)
+    return t
+
+
+def _po_codes(ex, t):
+    return {f.code for f in run_rules(ex, "", t, Policy())[1]}
+
+
+def test_closed_po_is_flagged():
+    t = _po_td([dict(po_number="PO-9", vendor_id="V1", amount="5000", issued_date="2026-09-01", status="closed")])
+    assert "PO_CLOSED" in _po_codes(inv(po_number="PO-9", shipping=D("180.00")), t)
+    t.pos["PO-9"]["status"] = "open"
+    assert "PO_CLOSED" not in _po_codes(inv(po_number="PO-9", shipping=D("180.00")), t)
+
+
+def test_cumulative_bills_over_the_po_are_flagged():
+    from ap.tenant import Bill
+    po = dict(po_number="PO-7", vendor_id="V1", amount="3000", issued_date="2026-09-01", status="open")
+    ex = inv(po_number="PO-7", shipping=D("180.00"))  # 1710 on its own: fine
+    assert "AMOUNT_EXCEEDS_PO" not in _po_codes(ex, _po_td([po]))
+    earlier = Bill("V1", "SFE-0", "2026-09-20", D("1600.00"), "history", po_number="PO-7")
+    assert "AMOUNT_EXCEEDS_PO" in _po_codes(ex, _po_td([po], [earlier]))  # 3310 > 3000 + 5%
+    small = Bill("V1", "SFE-0", "2026-09-20", D("1100.00"), "history", po_number="PO-7")
+    assert "AMOUNT_EXCEEDS_PO" not in _po_codes(ex, _po_td([po], [small]))  # 2810: within
+
+
+def test_unit_price_above_contract_price_on_po():
+    from ap.rules import contract_prices
+    po = dict(po_number="PO-5", vendor_id="V1", amount="60000", issued_date="2026-09-26", status="open",
+              description="Blanket PO Q4 - forklift (FK-1) at contract price $1,100.00/month "
+                          "fixed through 2026-12-31")
+    assert contract_prices(po)[0]["unit_price"] == D("1100.00")
+    assert "PRICE_CREEP" in _po_codes(inv(shipping=D("180.00")), _po_td([po]))  # forklift billed at 1150
+    po["description"] = po["description"].replace("1,100.00", "1,150.00")
+    assert "PRICE_CREEP" not in _po_codes(inv(shipping=D("180.00")), _po_td([po]))
+    po["description"] = po["description"].replace("1,150.00", "1,100.00").replace("2026-12-31", "2026-09-30")
+    assert "PRICE_CREEP" not in _po_codes(inv(shipping=D("180.00")), _po_td([po]))  # contract expired

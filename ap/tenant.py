@@ -34,6 +34,7 @@ class Bill:
     source: str  # history | processed
     lines: list[LineItem] | None = None  # optional line-level history; None = not kept
     held: bool = False  # held for a person (not yet approved); excluded from price baselines
+    po_number: str | None = None  # PO the bill was charged against; for cumulative PO spend
 
 
 @dataclass
@@ -51,7 +52,8 @@ class TenantData:
         vendors = {r["vendor_id"]: Vendor(r["vendor_id"], r["name"], r["email"], r["bank_account"],
                                           r["requires_po"].strip().lower() in ("true", "yes", "1", "y")) for r in rows("vendors.csv")}
         pos = {r["po_number"]: r for r in rows("purchase_orders.csv")}
-        bills = [Bill(r["vendor_id"], r["invoice_number"], r["invoice_date"], Decimal(r["total"]), "history")
+        bills = [Bill(r["vendor_id"], r["invoice_number"], r["invoice_date"], Decimal(r["total"]), "history",
+                      po_number=(r.get("po_number") or "").strip() or None)
                  for r in rows("bill_history.csv")]
         # Optional line-level history (tenant_id, vendor_id, invoice_number, description, quantity,
         # unit_price, amount). Without it, line-level checks such as PRICE_CREEP simply skip.

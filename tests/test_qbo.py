@@ -391,7 +391,8 @@ def test_tenant_from_qbo(env, tmp_path):
     td = TenantData.from_qbo("t1", client, vendor_map={"V001": "56"}, vendor_master=master)
     v = td.vendors["V001"]
     assert v.name == "Harborline Office Supply" and v.bank_account == "TEST-ACCT-40917735" and v.requires_po
-    assert list(td.pos) == ["PO-4101"] and td.pos["PO-4101"]["vendor_id"] == "V001"
+    assert list(td.pos) == ["PO-4101", "PO-4000"] and td.pos["PO-4101"]["vendor_id"] == "V001"
+    assert td.pos["PO-4101"]["status"] == "open" and td.pos["PO-4000"]["status"] == "closed"  # kept → PO_CLOSED
     assert td.pos["PO-4101"]["amount"] == "700.18"
     assert td.bills[0].vendor_id == "V001" and td.bills[0].total == Decimal("700.18")
     assert td.match_vendor("Harborline Office Supply", None)[0] == "exact"

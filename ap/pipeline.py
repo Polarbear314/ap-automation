@@ -68,7 +68,8 @@ class Pipeline:
         if ex.doc_type == "invoice" and vendor_id and ex.invoice_number and ex.total is not None:
             # Keep line items for PRICE_CREEP / DUPLICATE_ALTERED; held bills never set a price baseline.
             self.td.bills.append(Bill(vendor_id, ex.invoice_number, ex.invoice_date or "", Decimal(ex.total),
-                                      "processed", lines=list(ex.line_items), held=action == "hold"))
+                                      "processed", lines=list(ex.line_items), held=action == "hold",
+                                      po_number=(ex.po_number or "").strip() or None))
 
         # Learn a parser from clean LLM extractions so this vendor's next invoice costs 0 tokens.
         # Only from invoices with no flags at all, so a suspicious document never becomes a template.
