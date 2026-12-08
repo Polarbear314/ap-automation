@@ -1,0 +1,6 @@
+vendor/
+.env
+__pycache__/
+.venv/
+*.pyc
+data/private/

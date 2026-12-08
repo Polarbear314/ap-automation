@@ -1,0 +1,9 @@
+tenant_id,vendor_id,name,address,email,bank_name,bank_account,terms_days,requires_po
+cobalt-ridge,V001,Harborline Office Supply,"12 Wharf Street; Portland, ME 04101",billing@harborline-supply.example,Casco Test Bank,TEST-ACCT-40917735,30,True
+cobalt-ridge,V002,Kestrel IT Services,"900 Commerce Drive, Suite 210; Falmouth, ME 04105",ar@kestrel-it.example,Northern Test Credit Union,TEST-ACCT-77201458,15,False
+cobalt-ridge,V003,Pinecrest Facilities Cleaning,"77 Birch Lane; Topsham, ME 04086",accounts@pinecrest-clean.example,Casco Test Bank,TEST-ACCT-31588206,30,False
+cobalt-ridge,V004,Bluewater Freight Co.,"3 Harbor Industrial Park; South Portland, ME 04106",invoices@bluewater-freight.example,Atlantic Test Savings,TEST-ACCT-58830114,30,True
+cobalt-ridge,V005,Northgate Legal LLP,"One Monument Square, 9th Floor; Portland, ME 04101",billing@northgate-legal.example,Atlantic Test Savings,TEST-ACCT-66104927,30,False
+cobalt-ridge,V006,Summit Cloud Hosting,"PO Box 2290; Burlington, VT 05401",billing@summitcloud.example,Green Mountain Test Bank,TEST-ACCT-90026631,15,False
+cobalt-ridge,V007,Coldbrook Municipal Utilities,"15 Mill Street; Brunswick, ME 04011",utilitybilling@coldbrook-mu.example,Casco Test Bank,TEST-ACCT-12007743,20,False
+cobalt-ridge,V008,Marigold Catering,"240 Maine Street; Brunswick, ME 04011",hello@marigold-catering.example,Northern Test Credit Union,TEST-ACCT-24419087,14,False
