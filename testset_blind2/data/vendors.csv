@@ -1,0 +1,13 @@
+tenant_id,vendor_id,name,address,email,bank_name,bank_account,terms_days,requires_po
+tidewell-clinic,V201,Brightfen Medical Supply,"4400 Quarry Bend Parkway, Wexley Junction, CT 06998",ar@brightfenmed.example,Hartwell Mutual Bank,TEST-ACCT-40917263,30,true
+tidewell-clinic,V202,Kilnworth Laboratory Services,"12 Assay Row, Building 3, Corbin Mills, MA 02798",clientbilling@kilnworthlabs.example,Fenmore Savings Institution,TEST-ACCT-63308159,30,false
+tidewell-clinic,V203,Marlowe Point Linen & Laundry,"3 Steamhouse Lane, Halcott Bay, RI 02887",routes@marlowepointlinen.example,Narrowgate Credit Union,TEST-ACCT-25586031,15,false
+tidewell-clinic,V204,Ossory Biomedical Waste Removal,"800 Incinerator Road, Pell Harbor, RI 02899",billing@ossorybio.example,Hartwell Mutual Bank,TEST-ACCT-71142805,30,false
+tidewell-clinic,V205,Pellucid Dental & Imaging Repair,"61 Collimator Court, Dunmore Flats, CT 06997",service@pellucidrepair.example,Ashgrove Federal Bank,TEST-ACCT-58470316,30,false
+tidewell-clinic,V206,Sandmere Pharmacy Wholesale,"1550 Distribution Drive, Orrin Falls, MA 02797",orders@sandmererx.example,Fenmore Savings Institution,TEST-ACCT-86605721,30,true
+tidewell-clinic,V207,Vantry Telecom & Networks,"PO Box 3307, Gilchrist, NH 03898",billing@vantrytel.example,Ashgrove Federal Bank,TEST-ACCT-30092174,21,false
+tidewell-clinic,V208,Copperleaf Staffing Partners,"240 Mercer Street, Floor 5, Halcott Bay, RI 02887",invoices@copperleafstaff.example,Narrowgate Credit Union,TEST-ACCT-14473390,14,false
+tidewell-clinic,V209,Hollin & Barrow Janitorial,"17 Bucket Brook Road, Sorrel Falls, RI 02896",office@hollinbarrow.example,Narrowgate Credit Union,TEST-ACCT-52039917,30,false
+tidewell-clinic,V210,Greywick Office & Print,"905 Stationer Avenue, Wexley Junction, CT 06998",orders@greywickoffice.example,Hartwell Mutual Bank,TEST-ACCT-97721460,30,false
+tidewell-clinic,V211,Thistledown Medical Gas,"28 Cylinder Yard Road, Brask Hollow, RI 02898",accounts@thistledowngas.example,Ashgrove Federal Bank,TEST-ACCT-69915042,30,false
+tidewell-clinic,V212,Rookfield Records & Shredding,"5 Bale Street, Pell Harbor, RI 02899",service@rookfieldrs.example,Fenmore Savings Institution,TEST-ACCT-37264418,30,false

@@ -1,0 +1,19 @@
+po_number,tenant_id,vendor_id,amount,issued_date,status,description
+TCC-4981,tidewell-clinic,V201,2731.35,2026-05-02,closed,Medical-surgical consumables - May order
+TCC-4983,tidewell-clinic,V206,3017.40,2026-05-03,closed,Pharmacy restock - May
+TCC-4986,tidewell-clinic,V201,4225.86,2026-06-02,closed,Medical-surgical consumables - June order
+TCC-4988,tidewell-clinic,V206,2733.92,2026-06-03,closed,Pharmacy restock - June
+TCC-4990,tidewell-clinic,V201,3410.63,2026-07-02,closed,Medical-surgical consumables - July order
+TCC-4993,tidewell-clinic,V206,5047.49,2026-07-03,closed,Pharmacy restock - July
+TCC-4995,tidewell-clinic,V201,3275.45,2026-08-02,closed,Medical-surgical consumables - August order
+TCC-4998,tidewell-clinic,V206,4243.91,2026-08-03,closed,Pharmacy restock - August
+TCC-5002,tidewell-clinic,V201,3984.44,2026-09-02,closed,Medical-surgical consumables - September order
+TCC-5005,tidewell-clinic,V206,2361.57,2026-09-03,closed,Pharmacy restock - September
+TCC-5031,tidewell-clinic,V201,24000.00,2026-10-01,open,Blanket PO Oct-Dec 2026 consumables. Contract unit prices: Nitrile exam gloves 62.00; Nitrile exam gloves 62.00; Nitrile exam gloves 62.00; Gauze sponge 4x4 sterile 48.75; Syringe 3 mL luer-lock 14.20; Hypodermic needle 25G x 1 in 9.60; Alcohol prep pad medium 31.80; Exam table paper 21 in crepe 39.40; Specimen cup 4 oz sterile 22.90; Adhesive bandage 1x3 fabric 27.30; Tongue depressor non-sterile 6.40; Sharps container 1 qt 58.00; Isolation gown level 2 44.10; Procedure mask ear-loop 21.60; Hand sanitizer 18 oz pump 47.25; Disinfectant wipes 160 ct 69.80; Cotton-tipped applicator 6 in 11.30; Elastic bandage 4 in 15.90; Instant cold pack 6x9 26.40; Thermometer probe cover 18.75; Non-adherent pad 3x4 sterile 12.60; Paper tape 1 in 8.95; Tuberculin syringe 1 mL 27G 19.40; Urine dipstick 10-parameter 24.80; Disposable vaginal speculum medium 17.25; Wound closure strip 1/4 x 3 13.70
+TCC-5040,tidewell-clinic,V201,2400.00,2026-10-02,open,Wound care restock - Eastgate site
+TCC-5047,tidewell-clinic,V201,1600.00,2026-10-19,open,Exam table paper and specimen cups - Millbrook site
+TCC-5052,tidewell-clinic,V206,6000.00,2026-10-12,open,Fall vaccine order: Influenza vaccine PFS 10-pk qty 30 @ 148.00; Tdap vaccine PFS 10-pk qty 8 @ 195.00
+TCC-5055,tidewell-clinic,V206,7000.00,2026-10-09,open,October pharmacy restock - all sites
+TCC-5062,tidewell-clinic,V206,5500.00,2026-10-05,open,Formulary restock Oct-Nov - Eastgate
+TCC-5068,tidewell-clinic,V206,6500.00,2026-11-16,open,November pharmacy restock - all sites
+TCC-5071,tidewell-clinic,V206,4500.00,2026-11-13,open,Injectables restock - Wrenfield
