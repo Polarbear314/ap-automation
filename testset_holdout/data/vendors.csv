@@ -1,0 +1,11 @@
+tenant_id,vendor_id,name,address,email,bank_name,bank_account,terms_days,requires_po
+harbor-lane,V101,Tidewater Packaging Supply,"1180 Wharf Road, Unit 4, Saltmarsh, ME 04277",billing@tidewaterpkg.example,Osprey Harbor Bank,TEST-ACCT-31640027,30,true
+harbor-lane,V102,Quillfeather Print & Label,"66 Linotype Street, Brackett Mills, NH 03891",ar@quillfeatherprint.example,Lindqvist Savings Bank,TEST-ACCT-58213390,30,true
+harbor-lane,V103,Ostrander Cold Chain Logistics,"2 Reefer Yard Drive, Gullhaven, MA 01999",invoices@ostrandercold.example,Thornbury National Bank,TEST-ACCT-70452218,15,false
+harbor-lane,V104,Brambleton Facility Services,"310 Mopwell Avenue, Port Alder, ME 04190",office@brambletonfs.example,Calloway Community Bank,TEST-ACCT-22918874,30,false
+harbor-lane,V105,Fenwick & Laine CPA Group,"14 Ledger Court, Suite 200, Alderbrook, ME 04191",billing@fenwicklaine.example,Pemberly Trust,TEST-ACCT-64037719,15,false
+harbor-lane,V106,Corvid Systems Support,"900 Relay Park, Bldg C, Nettleton, NH 03822",accounts@corvidsys.example,Thornbury National Bank,TEST-ACCT-19376640,30,false
+harbor-lane,V107,Galloway Mill Ingredients,"5 Millrace Road, Stonebridge Falls, VT 05861",receivables@gallowaymill.example,Lindqvist Savings Bank,TEST-ACCT-83105526,30,true
+harbor-lane,V108,Northwick Gas & Power,"PO Box 7710, Kestrel Junction, ME 04999",customercare@northwickgp.example,Osprey Harbor Bank,TEST-ACCT-90021478,21,false
+harbor-lane,V109,Selby Forklift & Equipment Rental,"78 Hoist Lane, Brackett Mills, NH 03891",rentals@selbyequip.example,Calloway Community Bank,TEST-ACCT-47790213,30,true
+harbor-lane,V110,Marram Workwear Co.,"21 Dunegrass Way, Wexcombe, MA 01988",billing@marramworkwear.example,Pemberly Trust,TEST-ACCT-35568092,30,false

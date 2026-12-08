@@ -1,0 +1,29 @@
+po_number,tenant_id,vendor_id,amount,issued_date,status,description
+HL-4310,harbor-lane,V101,1613.00,2026-04-02,closed,Packaging supplies - April order
+HL-4311,harbor-lane,V101,1550.00,2026-05-02,closed,Packaging supplies - May order
+HL-4312,harbor-lane,V101,845.00,2026-06-02,closed,Packaging supplies - June order
+HL-4313,harbor-lane,V101,1107.00,2026-07-02,closed,Packaging supplies - July order
+HL-4314,harbor-lane,V101,1798.00,2026-08-02,closed,Packaging supplies - August order
+HL-4315,harbor-lane,V101,1720.00,2026-09-02,closed,Packaging supplies - September order
+HL-4330,harbor-lane,V102,5916.00,2026-04-03,closed,Labels - April print run
+HL-4331,harbor-lane,V102,3801.00,2026-05-03,closed,Labels - May print run
+HL-4332,harbor-lane,V102,5135.00,2026-06-03,closed,Labels - June print run
+HL-4333,harbor-lane,V102,4398.00,2026-07-03,closed,Labels - July print run
+HL-4334,harbor-lane,V102,4326.00,2026-08-03,closed,Labels - August print run
+HL-4335,harbor-lane,V102,4708.00,2026-09-03,closed,Labels - September print run
+HL-4350,harbor-lane,V109,1710.00,2026-04-01,closed,Equipment rental - April
+HL-4351,harbor-lane,V109,2940.38,2026-05-01,closed,Equipment rental - May
+HL-4352,harbor-lane,V109,1710.00,2026-06-01,closed,Equipment rental - June
+HL-4353,harbor-lane,V109,1710.00,2026-07-01,closed,Equipment rental - July
+HL-4354,harbor-lane,V109,2940.38,2026-08-01,closed,Equipment rental - August
+HL-4390,harbor-lane,V107,78000.00,2026-03-25,closed,Blanket PO Apr-Sep 2026 - bulk dry ingredients; all-purpose flour 50-lb at contract $38.50/bag
+HL-4422,harbor-lane,V109,3200.00,2026-09-01,closed,Equipment rental - September (closed short; balance cancelled)
+HL-4460,harbor-lane,V107,68000.00,2026-09-26,open,Blanket PO Oct-Dec 2026 - bulk dry ingredients; all-purpose flour 50-lb (AP-50) at contract price $38.50/bag fixed through 2026-12-31
+HL-4471,harbor-lane,V101,13027.00,2026-09-28,open,Packaging supplies - Q4 2026 blanket
+HL-4480,harbor-lane,V102,3801.00,2026-10-01,open,Labels - October print runs
+HL-4481,harbor-lane,V102,7691.00,2026-11-01,open,Labels - November print runs
+HL-4490,harbor-lane,V109,6164.00,2026-10-01,open,Equipment rental - Oct-Nov 2026
+HL-4502,harbor-lane,V101,11038.00,2026-09-10,open,"Insulated liners and gel packs - holiday season, 2 shipments"
+HL-4518,harbor-lane,V102,7539.00,2026-10-10,open,Holiday gift-box labels - 2 shipments
+HL-4530,harbor-lane,V109,2390.00,2026-11-05,open,Peak-season forklift rental - November
+HL-4531,harbor-lane,V109,1040.00,2026-11-10,open,Scissor lift rental - mezzanine racking project
