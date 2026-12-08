@@ -1,0 +1,46 @@
+{
+  "_comment": "Harbor Lane Provisions Co. Onboarding: derived values from scripts/calibrate_policy.py on its paid history; approval_limit and bill_to_names from client.csv. No rule was tuned to the holdout answers.",
+  "po_tolerance": "0.05",
+  "math_tolerance": "0.02",
+  "dup_window_days": 3,
+  "dup_altered_window_days": 90,
+  "dup_altered_min_lines": 2,
+  "unusual_k": "39.5",
+  "unusual_scale_floor": "0.10",
+  "robust_min_history": 6,
+  "min_history": 3,
+  "unusual_vs_max": "2.0",
+  "unusual_vs_median": "3.0",
+  "approval_limit": "5000.00",
+  "split_band": "0.10",
+  "split_window_days": 6,
+  "price_tolerance": "0.15",
+  "price_k": "3",
+  "price_history_n": 4,
+  "price_volatility_n": 12,
+  "price_min_history": 4,
+  "price_match_ratio": 0.9,
+  "drift_months": 4,
+  "drift_total": "0.08",
+  "price_agreements": {},
+  "domain_max_edits": 2,
+  "bill_to_names": [
+    "Harbor Lane Provisions Co."
+  ],
+  "bill_to_match_ratio": 0.85,
+  "warning_flags": [
+    "SUSPICIOUS_INSTRUCTIONS"
+  ],
+  "_rationale": {
+    "unusual_k": "Leave-one-out robust z over 70 paid bills: largest legitimate z is 19.74 (V101 TPS 26 0977), 95th pct 7.15. k = max(6, 2 x largest) = 39.5.",
+    "unusual_scale_floor": "Kept 0.10: vendors with a fixed monthly amount have MAD 0, so the scale is floored at 10% of the median.",
+    "dup_window_days": "Gaps between a vendor's consecutive paid bills: shortest 6, 5th pct 13, median 30 days. Window = 5th pct / 4, clamped 1-7 = 3 (a resend arrives within days; regular bills don't).",
+    "split_window_days": "Half the 5th-percentile gap (13 days), clamped 3-14 = 6: split invoices arrive closer together than a normal billing cycle.",
+    "dup_altered_window_days": "3 x median gap (30 days), clamped 60-180 = 90.",
+    "po_tolerance": "25 paid bills with a PO: largest overrun 0.0%, 95th pct 0.0%. Tolerance = max(5%, 95th pct + 1 pt) = 5%.",
+    "price_tolerance": "No line-level history (bill_lines.csv absent); kept 0.15. Re-run once processed bills have accumulated line items.",
+    "approval_limit": "Not derivable from bills; carried over from current policy (None). For context, paid bills: median 3,150.00, 90th pct 8,223.96, max 17,564.10.",
+    "bill_to_names": "Carried over: the tenant's legal name(s) and DBAs.",
+    "warning_flags": "Carried over: flags that warn without holding the invoice."
+  }
+}

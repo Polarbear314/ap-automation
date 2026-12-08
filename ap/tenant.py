@@ -49,7 +49,7 @@ class TenantData:
             with (folder / name).open() as f:
                 return [r for r in csv.DictReader(f) if r["tenant_id"] == tenant_id]
         vendors = {r["vendor_id"]: Vendor(r["vendor_id"], r["name"], r["email"], r["bank_account"],
-                                          r["requires_po"] == "True") for r in rows("vendors.csv")}
+                                          r["requires_po"].strip().lower() in ("true", "yes", "1", "y")) for r in rows("vendors.csv")}
         pos = {r["po_number"]: r for r in rows("purchase_orders.csv")}
         bills = [Bill(r["vendor_id"], r["invoice_number"], r["invoice_date"], Decimal(r["total"]), "history")
                  for r in rows("bill_history.csv")]
