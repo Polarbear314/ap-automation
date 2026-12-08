@@ -139,8 +139,14 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
     if m:
         flag("SUSPICIOUS_INSTRUCTIONS", f"Document contains text aimed at automated processing: '{m.group(0)}'.")
 
-    if ex.doc_type == "statement":
-        return _vendor_id(ex, td), flags  # informational; nothing else to check
+    # --- doc type: don't let a heading like "Statement for services" hide a bill
+    if ex.doc_type in ("statement", "other") and charges_like_invoice(ex):
+        flag("DOC_TYPE_UNCERTAIN", f"Model classified this as '{ex.doc_type}', but it has its own invoice number "
+                                   f"({ex.invoice_number}), charge lines and an amount due; treated as an invoice.")
+        ex.doc_type = "invoice"
+
+    if ex.doc_type in ("statement", "other"):
+        return _vendor_id(ex, td), flags  # informational; a person reviews it
 
     # --- vendor
     status, vendor = td.match_vendor(ex.vendor_name, ex.vendor_email)
@@ -184,8 +190,11 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
     if lines and ex.total is not None:
         s = sum(lines, Decimal(0))
         sub = ex.subtotal if ex.subtotal is not None else s
-        if abs(s - sub) > policy.math_tolerance or abs(sub + (ex.tax or 0) - ex.total) > policy.math_tolerance:
-            flag("TOTALS_MISMATCH", f"Lines sum to {s}, subtotal {sub}, tax {ex.tax or 0}, "
+        extra = (ex.tax or 0) + (ex.shipping or 0) - abs(ex.discount or 0)
+        if abs(s - sub) > policy.math_tolerance or abs(sub + extra - ex.total) > policy.math_tolerance:
+            parts = f"tax {ex.tax or 0}" + (f", shipping {ex.shipping}" if ex.shipping else "") + \
+                    (f", discount {ex.discount}" if ex.discount else "")
+            flag("TOTALS_MISMATCH", f"Lines sum to {s}, subtotal {sub}, {parts}, "
                                     f"but printed total is {ex.total}.")
 
     if ex.doc_type != "invoice":
@@ -321,20 +330,27 @@ def _split_invoice(ex: Extracted, history: list[Bill], d0: date, p: Policy) -> s
 
 def _price_creep(ex: Extracted, vendor_id: str, history: list[Bill], d0: date, p: Policy) -> list[str]:
     # (date, description key, unit price) from approved/paid bills that kept their line items
-    obs = [(db, _desc_key(li.description), li.unit_price)
+    # (date, description key, unit price, quantity) from approved/paid bills that kept their line items;
+    # only lines with a real unit price (quantity printed), never a bare line amount
+    obs = [(db, _desc_key(li.description), li.unit_price, li.quantity)
            for b in history if b.lines and not b.held and (db := _date(b.invoice_date)) and db <= d0
            and _invno(b.invoice_number) != _invno(ex.invoice_number or "")
-           for li in b.lines if li.unit_price is not None and li.unit_price > 0]
+           for li in b.lines if _priced(li)]
     if not obs:
         return []  # no line-level history: skip gracefully
     out = []
     for li in ex.line_items:
-        if li.unit_price is None or li.unit_price <= 0:
-            continue
+        if not _priced(li):
+            continue  # unit price not printed/read: nothing to compare
         key = _desc_key(li.description)
         if not key or _agreed(vendor_id, li, d0, p):
             continue
-        prices = sorted(((d, u) for d, k, u in obs if _similar(k, key, p.price_match_ratio)), key=lambda x: x[0])
+        same = [o for o in obs if _similar(o[1], key, p.price_match_ratio)]
+        if _lumped(li) and same and statistics.median([q for *_, q in same]) >= 2:
+            # "1 x line amount" for an item normally bought by the dozen: the per-unit price wasn't read
+            # (scan or folded columns), so comparing it to unit prices would be a false alarm
+            continue
+        prices = sorted(((d, u) for d, _, u, _ in same), key=lambda x: x[0])
         if len(prices) < p.price_min_history:
             continue
         recent = [u for _, u in prices[-p.price_history_n:]]
@@ -363,6 +379,14 @@ def _price_creep(ex: Extracted, vendor_id: str, history: list[Bill], d0: date, p
     return out
 
 
+def _priced(li: LineItem) -> bool:
+    return li.quantity is not None and li.unit_price is not None and li.unit_price > 0
+
+
+def _lumped(li: LineItem) -> bool:
+    return li.quantity == 1 and li.unit_price == li.amount
+
+
 def _agreed(vendor_id: str, li: LineItem, d0: date, p: Policy) -> bool:
     """True if a contracted price in the tenant's policy covers this line's price."""
     for a in p.price_agreements.get(vendor_id, []):
@@ -374,6 +398,19 @@ def _agreed(vendor_id: str, li: LineItem, d0: date, p: Policy) -> bool:
 
 
 # ---------------------------------------------------------------- helpers
+
+_PRIOR_REF = re.compile(r"\b(inv(oice)?\.?\s*(no\.?|#)?\s*[A-Z0-9][\w/-]*\d|balance|payment|paid|credit)\b", re.I)
+
+
+def charges_like_invoice(ex: Extracted) -> bool:
+    """True if a document labelled statement/other looks like a bill: own number, amount due, and line items
+    that charge for something rather than listing prior invoices or payments."""
+    lines = [li for li in ex.line_items if li.amount is not None]
+    if not (ex.invoice_number and ex.total and lines):
+        return False
+    refs = sum(1 for li in lines if _PRIOR_REF.search(li.description or ""))
+    return refs * 2 < len(lines)  # most lines are charges, not references to earlier invoices
+
 
 def _vendor_id(ex: Extracted, td: TenantData) -> str | None:
     status, v = td.match_vendor(ex.vendor_name, ex.vendor_email)
@@ -415,13 +452,31 @@ def _same_lines(a: list[LineItem], b: list[LineItem] | None) -> bool:
 
 
 def _desc_key(s: str) -> str:
-    """'Electric service - 48,985 kWh' -> 'electric service kwh' (numbers vary, the item doesn't)."""
+    """'Electric service - 48,985 kWh' -> 'electric service kwh' (quantities vary, the item doesn't), but
+    'CB-1210 shipper 12x10x8' -> 'cb1210 shipper 12x10x8': item codes and sizes (letters mixed with digits)
+    identify the product, so two SKUs with the same wording are never pooled into one price baseline."""
     s = unicodedata.normalize("NFKC", s or "").casefold()
-    return " ".join(re.sub(r"[^a-z]+", " ", s).split())
+    out = []
+    for tok in re.split(r"[\s,;:()]+", s):
+        t = re.sub(r"[^a-z0-9]", "", tok)
+        if re.search(r"[a-z]", t) and re.search(r"\d", t):
+            out.append(t)  # SKU / size, e.g. cb1210, 12x10x8, 16oz
+        else:
+            out.extend(re.sub(r"[^a-z]+", " ", tok).split())
+    return " ".join(out)
 
 
 def _similar(a: str, b: str, ratio: float) -> bool:
-    return a == b or SequenceMatcher(None, a, b).ratio() >= ratio
+    if a == b:
+        return True
+    ca, cb = _codes(a), _codes(b)
+    if ca and cb and not ca & cb:
+        return False  # both carry item codes/sizes and none match: different products
+    return SequenceMatcher(None, a, b).ratio() >= ratio
+
+
+def _codes(key: str) -> set[str]:
+    return {t for t in key.split() if re.search(r"\d", t)}
 
 
 _SUFFIXES = {"inc", "llc", "ltd", "corp", "co", "llp", "lp", "plc", "the", "and"}

@@ -29,13 +29,20 @@ from .models import Extracted, LineItem, dec
 MONEY = r"-?\$?-?[\d,]+\.\d{2}"
 PRICE = r"-?\$?[\d,]+\.\d{2,4}"
 QTY = r"-?[\d,]+(?:\.\d+)?"
-ID = r"[A-Za-z0-9][A-Za-z0-9/\-]*"
+ID = r"[A-Za-z0-9](?:[A-Za-z0-9/\-]|\s(?=[A-Za-z0-9]))*"  # allows "TPS 26 1043"
 TEXT = r".+?"
 DATE_FORMATS = [
     ("%m/%d/%Y", r"\d{1,2}/\d{1,2}/\d{4}"),
     ("%Y-%m-%d", r"\d{4}-\d{2}-\d{2}"),
     ("%d %b %Y", r"\d{1,2} [A-Z][a-z]{2} \d{4}"),
     ("%B %d, %Y", r"[A-Z][a-z]+ \d{1,2}, \d{4}"),
+    ("%d %B %Y", r"\d{1,2} [A-Z][a-z]+ \d{4}"),
+    ("%b %d, %Y", r"[A-Z][a-z]{2} \d{1,2}, \d{4}"),
+    ("%d-%b-%Y", r"\d{1,2}-[A-Z][a-z]{2}-\d{4}"),
+    ("%m.%d.%Y", r"\d{1,2}\.\d{1,2}\.\d{4}"),
+    ("%d.%m.%Y", r"\d{1,2}\.\d{1,2}\.\d{4}"),
+    ("%Y/%m/%d", r"\d{4}/\d{1,2}/\d{1,2}"),
+    ("%d/%m/%Y", r"\d{1,2}/\d{1,2}/\d{4}"),
 ]
 ROW_FORMATS = {
     "desc_qty_price_amount": rf"(?P<d>.+?) (?P<q>{QTY}) (?P<p>{PRICE}) (?P<a>{MONEY})",
@@ -46,17 +53,19 @@ SUBLINE = rf"(?P<q>{QTY}) @ (?P<p>{PRICE})"  # "48,985 @ $0.184" under a desc_am
 FIELDS = {  # field -> (kind, prefix keywords used to pick the right occurrence)
     "invoice_number": ("id", ["invoice", "number", "no", "#"]),
     "invoice_date": ("date", ["date", "issued"]),
-    "due_date": ("date", ["due", "pay by"]),
-    "po_number": ("id", ["po"]),
+    "due_date": ("date", ["due", "pay by", "payment due"]),
+    "po_number": ("id", ["po", "purchase order", "order no"]),
     "subtotal": ("money", ["subtotal"]),
     "tax": ("money", ["tax"]),
-    "total": ("money", ["total", "amount due"]),
+    "shipping": ("money", ["shipping", "delivery", "freight", "pickup", "handling", "s&h"]),
+    "discount": ("money", ["discount", "less"]),
+    "total": ("money", ["total", "amount due", "balance due", "please pay", "pay this"]),
     "bank_account": ("id", ["acct", "account"]),
     "bank_name": ("text", ["remit", "ach"]),
 }
 REQUIRED = ["invoice_number", "invoice_date", "total", "bank_account"]
-TOTAL_FIELDS = ("subtotal", "tax", "total")
-LABEL_REQUIRED = {"subtotal", "tax", "total", "po_number", "due_date"}
+TOTAL_FIELDS = ("subtotal", "tax", "shipping", "discount", "total")
+LABEL_REQUIRED = {"subtotal", "tax", "shipping", "discount", "total", "po_number", "due_date"}
 
 
 @dataclass
@@ -67,10 +76,21 @@ class FieldSpec:
     suffix: str  # literal text after the value on its line
     anchor: str | None = None  # literal previous line, when the value sits alone under a heading
     fmt: str | None = None  # date format
+    # regex versions of prefix/suffix when they hold another field's value (e.g. "Invoice # {id} Issued
+    # {date}"): that value changes on every invoice, so it is matched by shape, not literally
+    prefix_re: str | None = None
+    suffix_re: str | None = None
+    ctx_refs: list = field(default_factory=list)  # [[field, fmt]] for named groups c0, c1.. in prefix/suffix_re
 
     def pattern(self) -> re.Pattern:
-        val = {"money": MONEY, "id": ID, "text": TEXT}.get(self.kind) or dict(DATE_FORMATS)[self.fmt]
-        return re.compile(re.escape(self.prefix) + f"({val})" + re.escape(self.suffix))
+        val = _value_re(self.kind, self.fmt)
+        pre = self.prefix_re if self.prefix_re is not None else re.escape(self.prefix)
+        suf = self.suffix_re if self.suffix_re is not None else re.escape(self.suffix)
+        return re.compile(pre + f"(?P<v>{val})" + suf)
+
+
+def _value_re(kind: str, fmt: str | None) -> str:
+    return {"money": MONEY, "id": ID, "text": TEXT}.get(kind) or dict(DATE_FORMATS)[fmt]
 
 
 @dataclass
@@ -83,6 +103,9 @@ class Template:
     row_format: str
     sublines: bool
     static: list[str] = field(default_factory=list)
+    # fixed lines that repeat a field's value, e.g. "Please remit ... quoting invoice {invoice_number}.":
+    # [regex with named groups e0, e1.., [[field, date format or None], ...]]; the repeated value must agree
+    echo: list = field(default_factory=list)
     learned_from: str = ""
     uses: int = 0
 
@@ -99,6 +122,7 @@ class Template:
 
         values: dict[str, str] = {}
         field_lines: set[int] = set()
+        repeats: list[tuple[str, str, str | None]] = []  # (field, raw value, fmt) seen beside another field
         for spec in self.fields:
             pat = spec.pattern()
             found = set()
@@ -107,7 +131,8 @@ class Template:
                     continue
                 m = pat.fullmatch(ln)
                 if m:
-                    found.add(m.group(1))
+                    found.add(m.group("v"))
+                    repeats += [(f, m.group(f"c{j}"), fmt) for j, (f, fmt) in enumerate(spec.ctx_refs)]
                     explained[i] = True
                     field_lines.add(i)
             if len(found) > 1:
@@ -136,9 +161,26 @@ class Template:
                     q, p = sm.group("q"), sm.group("p")
                     explained[i + 1] = True
                     i += 1
-            items.append(LineItem(m.group("d"), dec(q) if q else Decimal(1), dec(p) if p else dec(m.group("a")),
-                                  dec(m.group("a"))))
+            # quantity/unit price only when printed in a column we read; never invent "1 x amount"
+            items.append(LineItem(m.group("d"), dec(q) if q else None, dec(p) if p else None, dec(m.group("a"))))
             i += 1
+
+        for f, raw, fmt in repeats:  # e.g. the invoice number quoted again in the remittance line
+            if f not in values or _norm_val(f, raw, fmt) != _norm_val(f, values[f], self._fmt(f)):
+                return None
+        for i, ln in enumerate(lines):
+            if explained[i]:
+                continue
+            for rx, refs in self.echo:
+                m = re.fullmatch(rx, ln)
+                if not m:
+                    continue
+                for j, (f, fmt) in enumerate(refs):
+                    if f not in values or _norm_val(f, m.group(f"e{j}"), fmt) != \
+                            _norm_val(f, values[f], self._fmt(f)):
+                        return None  # the document repeats a different value: let the LLM read it
+                explained[i] = True
+                break
 
         if not all(explained):
             return None  # an unexpected line: a note, new field or changed layout → full read
@@ -149,6 +191,7 @@ class Template:
             due_date=_iso(values.get("due_date"), self._fmt("due_date")),
             po_number=values.get("po_number"), line_items=items,
             subtotal=dec(values.get("subtotal")), tax=dec(values.get("tax")), total=dec(values.get("total")),
+            shipping=dec(values.get("shipping")), discount=dec(values.get("discount")),
             bank_name=values.get("bank_name"), bank_account=values.get("bank_account"))
         return ex if valid(ex) else None
 
@@ -162,7 +205,8 @@ def valid(ex: Extracted) -> bool:
         return False
     s = sum((li.amount for li in ex.line_items), Decimal(0))
     sub = ex.subtotal if ex.subtotal is not None else s
-    return abs(s - sub) <= Decimal("0.01") and abs(sub + (ex.tax or 0) - ex.total) <= Decimal("0.01")
+    extra = (ex.tax or 0) + (ex.shipping or 0) - abs(ex.discount or 0)
+    return abs(s - sub) <= Decimal("0.01") and abs(sub + extra - ex.total) <= Decimal("0.01")
 
 
 # ---------------------------------------------------------------------- learning
@@ -182,7 +226,7 @@ def learn(text: str, ex: Extracted, vendor_id: str, vendor_name: str, text_metho
     specs: list[FieldSpec] = []
     for f, (kind, keywords) in FIELDS.items():
         val = getattr(ex, f)
-        if val in (None, "") or (f == "tax" and val == 0):
+        if val in (None, "") or (f in ("tax", "shipping", "discount") and val == 0):
             continue
         spec, line_i = _locate(lines, f, kind, keywords, val)
         if spec is None:
@@ -213,6 +257,7 @@ def learn(text: str, ex: Extracted, vendor_id: str, vendor_name: str, text_metho
         return None
 
     tpl.static = [ln for i, ln in enumerate(lines) if i not in used]
+    _generalize(tpl, ex)
     tpl.learned_from = doc_id
     # self-test: the template must reproduce the extraction it was learned from
     got = tpl.apply(text)
@@ -252,7 +297,7 @@ def _locate(lines, f, kind, keywords, val):
     anchor = lines[i - 1] if (prefix.strip() == "" and i > 0) else None
     spec = FieldSpec(f, kind, prefix, suffix, anchor, fmt)
     m = spec.pattern().fullmatch(ln)
-    if not m or m.group(1) != ln[s:e]:
+    if not m or m.group("v") != ln[s:e]:
         return None, None
     return spec, i
 
@@ -268,12 +313,83 @@ def _printed_forms(kind, val):
         except ValueError:
             return
         for fmt, _ in DATE_FORMATS:
-            s = d.strftime(fmt)
-            yield s, fmt
-            if fmt == "%B %d, %Y":
-                yield s.replace(" 0", " "), fmt
+            padded = d.strftime(fmt)
+            yield padded, fmt
+            unpadded = d.strftime(fmt.replace("%d", "%-d").replace("%m", "%-m"))
+            if unpadded != padded:
+                yield unpadded, fmt
     else:
         yield str(val), None
+
+
+def _occurrences(ln: str, kind: str, printed: str):
+    """(start, end) of printed in ln, not as part of a longer number/code."""
+    for m in re.finditer(re.escape(printed), ln):
+        s, e = m.start(), m.end()
+        if kind == "money":
+            while s > 0 and ln[s - 1] in "$-":
+                s -= 1
+            if (s > 0 and (ln[s - 1].isdigit() or ln[s - 1] in ",.")) or \
+                    (e < len(ln) and (ln[e].isdigit() or ln[e] == ",")):
+                continue
+        elif kind in ("id", "date"):
+            if (s > 0 and ln[s - 1].isalnum()) or (e < len(ln) and ln[e].isalnum()):
+                continue
+        yield s, e
+
+
+def _variable_parts(ln: str, ex: Extracted, skip: str | None = None):
+    """Spans in ln that print one of ex's field values: [(start, end, field, kind, date fmt)]."""
+    spans = []
+    for f, (kind, _) in FIELDS.items():
+        val = getattr(ex, f)
+        if f == skip or kind == "text" or val in (None, "") or (kind == "money" and Decimal(str(val)) == 0):
+            continue
+        if kind == "id" and len(str(val)) < 4:
+            continue  # too short to tell apart from ordinary text
+        for printed, fmt in _printed_forms(kind, val):
+            for s, e in _occurrences(ln, kind, printed):
+                if not any(s < b and a < e for a, b, *_ in spans):
+                    spans.append((s, e, f, kind, fmt))
+    return sorted(spans)
+
+
+def _generalize(tpl: Template, ex: Extracted) -> None:
+    # 1) a field's prefix/suffix that contains another field's value (several fields on one line)
+    for spec in tpl.fields:
+        for part in ("prefix", "suffix"):
+            txt = getattr(spec, part)
+            spans = _variable_parts(txt, ex, skip=spec.field)
+            if spans:
+                rx, pos = "", 0
+                for s, e, f, kind, fmt in spans:
+                    rx += re.escape(txt[pos:s]) + f"(?P<c{len(spec.ctx_refs)}>{_value_re(kind, fmt)})"
+                    spec.ctx_refs.append([f, fmt])
+                    pos = e
+                setattr(spec, part + "_re", rx + re.escape(txt[pos:]))
+    # 2) fixed lines that repeat a value (remittance sentences, "Re: Invoice No. ...")
+    keep = []
+    for ln in tpl.static:
+        spans = _variable_parts(ln, ex)
+        if not spans:
+            keep.append(ln)
+            continue
+        rx, pos, refs = "", 0, []
+        for j, (s, e, f, kind, fmt) in enumerate(spans):
+            rx += re.escape(ln[pos:s]) + f"(?P<e{j}>{_value_re(kind, fmt)})"
+            refs.append([f, fmt])
+            pos = e
+        tpl.echo.append([rx + re.escape(ln[pos:]), refs])
+    tpl.static = keep
+
+
+def _norm_val(f: str, raw: str, fmt: str | None):
+    kind = FIELDS[f][0]
+    if kind == "money":
+        return dec(raw)
+    if kind == "date":
+        return _iso(raw, fmt)
+    return " ".join(raw.split()).casefold()
 
 
 def _find_row(lines, item: LineItem) -> int | None:
@@ -301,7 +417,8 @@ def _rows(tpl: Template, lines, first, totals):
 
 
 def _same(a: Extracted, b: Extracted) -> bool:
-    keys = ["invoice_number", "invoice_date", "due_date", "po_number", "subtotal", "tax", "total", "bank_account"]
+    keys = ["invoice_number", "invoice_date", "due_date", "po_number", "subtotal", "tax", "shipping", "discount",
+            "total", "bank_account"]
     norm = lambda v: None if v in (None, "", 0) else str(v).strip().casefold()  # noqa: E731
     money = lambda v: None if v in (None, "") or Decimal(str(v)) == 0 else Decimal(str(v))  # noqa: E731
     for k in keys:
@@ -310,7 +427,20 @@ def _same(a: Extracted, b: Extracted) -> bool:
             continue  # an unprinted subtotal is legitimately absent from the template
         if f(getattr(a, k)) != f(getattr(b, k)):
             return False
-    return [li.amount for li in a.line_items] == [li.amount for li in b.line_items]
+    if [li.amount for li in a.line_items] != [li.amount for li in b.line_items]:
+        return False
+    # where the model read a real quantity/unit price, the parser must read the same one; a row format
+    # that folds "10 31.40" into the description would otherwise lose them (and break price checks)
+    for x, y in zip(a.line_items, b.line_items):
+        if (_informative(x) or _informative(y)) and (x.quantity, x.unit_price) != (y.quantity, y.unit_price):
+            return False
+    return True
+
+
+def _informative(li: LineItem) -> bool:
+    """A line whose quantity/unit price say more than "1 x amount"."""
+    return li.quantity is not None and li.unit_price is not None and not (
+        li.quantity == 1 and li.unit_price == li.amount)
 
 
 def _iso(s: str | None, fmt: str | None) -> str | None:

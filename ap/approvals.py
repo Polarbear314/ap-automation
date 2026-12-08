@@ -16,7 +16,7 @@ from pathlib import Path
 from .config import check_tenant, data_dir
 from .models import Result
 
-ACTIONS = ("draft_bill", "draft_vendor_credit", "hold")
+ACTIONS = ("draft_bill", "draft_vendor_credit", "hold", "review")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -138,7 +138,7 @@ class ApprovalStore:
         if decision == "approved" and item.action == "hold" and not note:
             raise DecisionError("approving a held item requires a note explaining why the flags are overridden")
         qbo_ref = item.qbo_ref
-        if decision == "approved" and self.qbo is not None and qbo_ref is None:
+        if decision == "approved" and self.qbo is not None and qbo_ref is None and item.action != "review":
             qbo_ref = self._create_in_qbo(item)  # raises DecisionError and leaves the item pending on failure
         with self._db() as db:
             cur = db.execute("UPDATE items SET status=?, decided_by=?, decided_at=?, note=?, qbo_ref=? "
@@ -179,7 +179,7 @@ class ApprovalStore:
         """Held items first (they need the most attention), then drafts; oldest first within each."""
         with self._db() as db:
             rows = db.execute("SELECT * FROM items WHERE status='pending' "
-                              "ORDER BY CASE action WHEN 'hold' THEN 0 ELSE 1 END, id").fetchall()
+                              "ORDER BY CASE action WHEN 'hold' THEN 0 WHEN 'review' THEN 2 ELSE 1 END, id").fetchall()
         return [Item.from_row(r) for r in rows]
 
     def decided(self, limit: int = 20) -> list[Item]:

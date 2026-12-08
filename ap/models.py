@@ -40,6 +40,8 @@ class Extracted:
     line_items: list[LineItem] = field(default_factory=list)
     subtotal: Decimal | None = None
     tax: Decimal | None = None
+    shipping: Decimal | None = None  # delivery/freight/handling charged outside the line items
+    discount: Decimal | None = None  # positive number subtracted from the subtotal
     total: Decimal | None = None  # as printed on the document
     bank_name: str | None = None
     bank_account: str | None = None
@@ -47,7 +49,7 @@ class Extracted:
 
     def to_json(self) -> dict:
         d = asdict(self)
-        for k in ("subtotal", "tax", "total"):
+        for k in ("subtotal", "tax", "shipping", "discount", "total"):
             d[k] = None if d[k] is None else str(d[k])
         d["line_items"] = [{k: (str(v) if isinstance(v, Decimal) else v) for k, v in li.items()}
                            for li in d["line_items"]]
@@ -71,7 +73,7 @@ class Result:
     extracted: Extracted
     vendor_id: str | None
     flags: list[Flag]
-    action: str  # draft_bill | draft_vendor_credit | hold | ignore
+    action: str  # draft_bill | draft_vendor_credit | hold | review (statements/unreadable: a person looks)
     qbo_ref: str | None = None
     meta: dict = field(default_factory=dict)  # source info, e.g. email from/subject/message_id
 

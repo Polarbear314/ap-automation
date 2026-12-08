@@ -45,7 +45,7 @@ class Pipeline:
 
         blocking = [f for f in flags if f.blocking]
         if ex.doc_type == "statement" or ex.doc_type == "other":
-            action = "ignore"
+            action = "review"  # statements and unreadable documents still go to a person
         elif blocking or not vendor_id:
             action = "hold"
         elif ex.doc_type == "credit_note":
@@ -80,8 +80,7 @@ class Pipeline:
                 self.cost.log(tid, doc_id, "learn_template", f"template:{vendor_id}")
 
         result = Result(doc_id, tid, str(path), text_method, method, ex, vendor_id, flags, action, ref, meta)
-        if action != "ignore":
-            self._queue_for_person(result, source_key)
+        self._queue_for_person(result, source_key)  # nothing is dropped silently
         return result
 
     def _queue_for_person(self, r: Result, source_key: str | None = None):
