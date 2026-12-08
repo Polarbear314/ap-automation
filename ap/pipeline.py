@@ -1,0 +1,85 @@
+"""Orchestrate one document through intake -> extract -> rules -> QuickBooks draft -> approval queue."""
+
+from __future__ import annotations
+
+import json
+import time
+from decimal import Decimal
+from pathlib import Path
+
+from .costlog import CostLog
+from .extract import PipelineExtractor
+from .intake import pdf_text
+from .models import Result
+from .qbo import QuickBooks
+from .rules import Policy, run_rules
+from .templates import learn
+from .tenant import Bill, TenantData
+
+
+class Pipeline:
+    def __init__(self, td: TenantData, extractor: PipelineExtractor, qbo: QuickBooks, cost: CostLog,
+                 approvals: Path, policy: Policy | None = None):
+        self.td, self.extractor, self.qbo, self.cost = td, extractor, qbo, cost
+        self.approvals, self.policy = approvals, policy or Policy()
+
+    def process(self, doc_id: str, path: Path) -> Result:
+        tid = self.td.tenant_id
+        t0 = time.perf_counter()
+        text, text_method = pdf_text(path)
+        self.cost.log(tid, doc_id, "intake", text_method, ms=_ms(t0))
+
+        ex, method = self.extractor.extract(text, doc_id, tid, text_method)
+
+        t0 = time.perf_counter()
+        vendor_id, flags = run_rules(ex, text, self.td, self.policy)
+        self.cost.log(tid, doc_id, "rules", "deterministic", ms=_ms(t0))
+
+        blocking = [f for f in flags if f.blocking]
+        if ex.doc_type == "statement" or ex.doc_type == "other":
+            action = "ignore"
+        elif blocking or not vendor_id:
+            action = "hold"
+        elif ex.doc_type == "credit_note":
+            action = "draft_vendor_credit"
+        else:
+            action = "draft_bill"
+
+        ref = None
+        if action == "draft_bill":
+            ref = self.qbo.create_bill(tid, vendor_id, ex, path)
+        elif action == "draft_vendor_credit":
+            ref = self.qbo.create_vendor_credit(tid, vendor_id, ex, path)
+
+        # Remember every invoice we've seen (held or not) so later duplicates are caught.
+        if ex.doc_type == "invoice" and vendor_id and ex.invoice_number and ex.total is not None:
+            self.td.bills.append(Bill(vendor_id, ex.invoice_number, ex.invoice_date or "", Decimal(ex.total),
+                                      "processed"))
+
+        # Learn a parser from clean LLM extractions so this vendor's next invoice costs 0 tokens.
+        # Only from invoices with no flags at all, so a suspicious document never becomes a template.
+        store = self.extractor.templates
+        if store is not None and not method.startswith("parser:") and vendor_id and not flags:
+            tpl = learn(text, ex, vendor_id, self.td.vendors[vendor_id].name, text_method, doc_id)
+            if tpl:
+                store.add(tpl)
+                self.cost.log(tid, doc_id, "learn_template", f"template:{vendor_id}")
+
+        result = Result(doc_id, tid, str(path), text_method, method, ex, vendor_id, flags, action, ref)
+        if action != "ignore":
+            self._queue_for_person(result)
+        return result
+
+    def _queue_for_person(self, r: Result):
+        """Every draft and every hold goes to a person. Nothing is paid automatically."""
+        item = {"doc_id": r.doc_id, "tenant_id": r.tenant_id, "action": r.action, "qbo_ref": r.qbo_ref,
+                "vendor": r.extracted.vendor_name, "invoice_number": r.extracted.invoice_number,
+                "total": str(r.extracted.total), "flags": [f"{f.code}: {f.reason}" for f in r.flags],
+                "decision": None}
+        self.approvals.parent.mkdir(parents=True, exist_ok=True)
+        with self.approvals.open("a") as f:
+            f.write(json.dumps(item) + "\n")
+
+
+def _ms(t0: float) -> int:
+    return int((time.perf_counter() - t0) * 1000)

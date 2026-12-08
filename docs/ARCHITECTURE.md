@@ -103,6 +103,8 @@ include policy text and action details.
 1. Test set: 50–100 sample invoices with answer key and planted fraud cases.
 2. Python skinny pipeline against the QuickBooks **sandbox** (no Nod yet), with cost logging.
 3. Per-vendor deterministic parsers; track % of invoices handled with zero tokens.
+   *Done (v0):* parsers are learned automatically as JSON templates from clean LLM extractions
+   (`ap/templates.py`); 64% of the test set handled with zero tokens and no accuracy change.
    Add Laya for triage and GL suggestion, and compare its accuracy and cost against the LLM on the test set.
 4. One Nod instance (self-host compose) driven via `nod_client.py` for one portal/chase task.
 5. Tenant provisioning → second client → cost map across clients.
