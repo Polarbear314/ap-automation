@@ -46,6 +46,7 @@ class Extracted:
     bank_name: str | None = None
     bank_account: str | None = None
     bill_to: str | None = None  # customer the document is addressed to; None = not extracted
+    tax_lines: list = field(default_factory=list)  # [[label, amount]] printed tax lines (set by normalize)
 
     def to_json(self) -> dict:
         d = asdict(self)

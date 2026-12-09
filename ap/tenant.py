@@ -23,6 +23,7 @@ class Vendor:
     email: str
     bank_account: str
     requires_po: bool
+    address: str = ""  # remit-to / mailing address on file
 
 
 @dataclass
@@ -43,6 +44,7 @@ class TenantData:
     vendors: dict[str, Vendor]
     pos: dict[str, dict]
     bills: list[Bill] = field(default_factory=list)
+    remit_seen: dict = field(default_factory=dict)  # vendor_id -> {remit-address fingerprints on accepted invoices}
 
     @classmethod
     def from_csvs(cls, tenant_id: str, folder: Path) -> "TenantData":
@@ -50,7 +52,8 @@ class TenantData:
             with (folder / name).open() as f:
                 return [r for r in csv.DictReader(f) if r["tenant_id"] == tenant_id]
         vendors = {r["vendor_id"]: Vendor(r["vendor_id"], r["name"], r["email"], r["bank_account"],
-                                          r["requires_po"].strip().lower() in ("true", "yes", "1", "y")) for r in rows("vendors.csv")}
+                                          r["requires_po"].strip().lower() in ("true", "yes", "1", "y"),
+                                          (r.get("address") or "").strip()) for r in rows("vendors.csv")}
         pos = {r["po_number"]: r for r in rows("purchase_orders.csv")}
         bills = [Bill(r["vendor_id"], r["invoice_number"], r["invoice_date"], Decimal(r["total"]), "history",
                       po_number=(r.get("po_number") or "").strip() or None)
@@ -99,6 +102,18 @@ class TenantData:
         for v in self.vendors.values():
             if _norm(v.name) == n:
                 return ("lookalike", v) if tricky else exact(v)  # tricky chars stripped by _norm
+        v = self._by_domain(name, email)
+        if v is not None:
+            return "exact", v  # name printed only as a logo; the model copied the web/email domain
+        if not tricky:
+            sq = _squash(name)
+            for v in self.vendors.values():
+                vs = _squash(v.name)
+                # spacing lost in a stylised letterhead ("GREYFIELDEQUIPMENT RENTAL"), or a logo monogram in
+                # front ("TE Tallgrass Electric Inc."): same letters, so not an impersonation
+                if sq == vs or (sq.endswith(vs) and sq[:-len(vs)] == _initials(v.name)[:len(sq) - len(vs)]
+                                and 0 < len(sq) - len(vs) <= 4):
+                    return exact(v)
         best, best_score = None, 0.0
         for v in self.vendors.values():
             if _skeleton(v.name) == _skeleton(name):
@@ -112,6 +127,22 @@ class TenantData:
         if best and best_score >= 0.85:
             return "lookalike", best
         return "unknown", None
+
+    def _by_domain(self, name: str, email: str | None) -> Vendor | None:
+        """'brightfenmed.example' or 'Brightfenmed' for a vendor whose email domain is brightfenmed.example.
+        Exact domain only (lookalike domains are caught elsewhere), and a printed email must agree."""
+        token = name.strip().casefold().removeprefix("www.").split("@")[-1]
+        squashed = re.sub(r"[^a-z0-9.]", "", unicodedata.normalize("NFKC", token))
+        if not squashed or " " in token.strip():
+            return None
+        for v in self.vendors.values():
+            if not v.email:
+                continue
+            dom = _domain(v.email)
+            if squashed in (dom, dom.split(".")[0]) and (not email or _domain(email) == dom) \
+                    and not unicode_tricks(name):
+                return v
+        return None
 
     def identify(self, text: str) -> str | None:
         """Cheap pre-match on raw text, used to pick a deterministic parser. Exact names/emails only."""
@@ -175,6 +206,14 @@ def _skeleton(s: str) -> str:
     s = "".join(c for c in s if c not in _INVISIBLE and unicodedata.category(c) != "Cf")
     s = unicodedata.normalize("NFKC", s).lower().translate(_HOMOGLYPHS).replace("rn", "m")
     return re.sub(r"[^a-z0-9]", "", s.translate(_CONFUSABLE))
+
+
+def _squash(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", s).casefold())
+
+
+def _initials(s: str) -> str:
+    return "".join(w[0] for w in re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKC", s).casefold()))
 
 
 def _domain(email: str) -> str:

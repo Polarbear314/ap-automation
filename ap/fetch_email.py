@@ -40,9 +40,10 @@ def build_pipeline(tenant: str, model: str, reference: Path, no_parsers: bool = 
     templates = None if no_parsers else TemplateStore(d / "templates" / f"{tenant}.json")
     extractor = PipelineExtractor(OllamaLLM(model), cost, d / "cache" / "extract", templates=templates,
                                   identify=td.identify)
+    policy = Policy.for_tenant(tenant, ROOT)
     pipe = Pipeline(td, extractor, FakeQuickBooks(out / "quickbooks_fake.jsonl"), cost, out / "approvals.jsonl",
-                    store=ApprovalStore(tenant), post_checks=[sender_domain_check],
-                    policy=Policy.for_tenant(tenant, ROOT))
+                    store=ApprovalStore(tenant, approval_limit=policy.approval_limit), post_checks=[sender_domain_check],
+                    policy=policy)
     return pipe, templates
 
 

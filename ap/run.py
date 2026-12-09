@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from .costlog import CostLog
@@ -79,7 +79,8 @@ def main():
         # Real QuickBooks has no draft bills, so entries are created only when a person approves them
         # on the approval page; the queue is therefore always on with --qbo sandbox.
         from .approvals import ApprovalStore
-        store = ApprovalStore(args.tenant, qbo=qbo if qbo_client is not None else None)
+        store = ApprovalStore(args.tenant, qbo=qbo if qbo_client is not None else None,
+                              approval_limit=policy.approval_limit)
     pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl", store=store,
                     policy=Policy.for_tenant(args.tenant, ROOT))  # tenants/<tenant>/policy.json, else defaults
 
@@ -94,7 +95,8 @@ def main():
 
     with (out / "results.jsonl").open("w") as f:
         for i, a in enumerate(keys, 1):
-            r = pipe.process(a["doc_id"], args.testset / a["file"])
+            rcv = date.fromisoformat(a["received_at"][:10]) if a.get("received_at") else None
+            r = pipe.process(a["doc_id"], args.testset / a["file"], received=rcv)
             f.write(json.dumps(r.to_json()) + "\n")
             f.flush()
             codes = ",".join(fl.code for fl in r.flags) or "-"

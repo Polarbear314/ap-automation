@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import date
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from .costlog import CostLog
 from .extract import PipelineExtractor
 from .intake import pdf_text
 from .models import Result
+from .normalize import normalize
 from .qbo import QuickBooks
 from .rules import Policy, run_rules
 from .templates import learn
@@ -27,24 +30,28 @@ class Pipeline:
         # Extra checks run after the rules: f(ex, vendor_id, td, meta) -> list[Flag]. Kept outside rules.py.
         self.post_checks = list(post_checks)
 
-    def process(self, doc_id: str, path: Path, meta: dict | None = None, source_key: str | None = None) -> Result:
-        """meta: source info (e.g. email from/subject); source_key: dedupe key for the approval store."""
+    def process(self, doc_id: str, path: Path, meta: dict | None = None, source_key: str | None = None,
+                received: date | None = None) -> Result:
+        """meta: source info (e.g. email from/subject/date); source_key: dedupe key for the approval store;
+        received: when the document arrived (defaults to the email's Date header, else today)."""
         meta = meta or {}
+        received = received or _email_date(meta.get("date")) or date.today()
         tid = self.td.tenant_id
         t0 = time.perf_counter()
         text, text_method = pdf_text(path)
         self.cost.log(tid, doc_id, "intake", text_method, ms=_ms(t0))
 
         ex, method = self.extractor.extract(text, doc_id, tid, text_method)
+        ex = normalize(ex, text, received)
 
         t0 = time.perf_counter()
-        vendor_id, flags = run_rules(ex, text, self.td, self.policy)
+        vendor_id, flags = run_rules(ex, text, self.td, self.policy, received=received, text_method=text_method)
         for check in self.post_checks:
             flags += check(ex, vendor_id, self.td, meta)
         self.cost.log(tid, doc_id, "rules", "deterministic", ms=_ms(t0))
 
         blocking = [f for f in flags if f.blocking]
-        if ex.doc_type == "statement" or ex.doc_type == "other":
+        if ex.doc_type in ("statement", "quote", "other"):
             action = "review"  # statements and unreadable documents still go to a person
         elif blocking or not vendor_id:
             action = "hold"
@@ -70,6 +77,13 @@ class Pipeline:
             self.td.bills.append(Bill(vendor_id, ex.invoice_number, ex.invoice_date or "", Decimal(ex.total),
                                       "processed", lines=list(ex.line_items), held=action == "hold",
                                       po_number=(ex.po_number or "").strip() or None))
+
+        # Remember the remit-to address of accepted invoices: a later change from it is REMIT_ADDRESS_CHANGED.
+        if vendor_id and action in ("draft_bill", "draft_vendor_credit"):
+            from .rules import remit_numbers
+            nums = remit_numbers(text)
+            if nums:
+                self.td.remit_seen.setdefault(vendor_id, set()).add(nums)
 
         # Learn a parser from clean LLM extractions so this vendor's next invoice costs 0 tokens.
         # Only from invoices with no flags at all, so a suspicious document never becomes a template.
@@ -100,3 +114,15 @@ class Pipeline:
 
 def _ms(t0: float) -> int:
     return int((time.perf_counter() - t0) * 1000)
+
+
+def _email_date(v) -> date | None:
+    if not v:
+        return None
+    try:
+        return parsedate_to_datetime(str(v)).date()
+    except (TypeError, ValueError):
+        try:
+            return date.fromisoformat(str(v)[:10])
+        except ValueError:
+            return None

@@ -18,6 +18,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from .models import Extracted, Flag, LineItem
+from .po import po_lines
 from .tenant import Bill, TenantData, _domain, _skeleton, unicode_tricks
 
 MAD_SCALE = Decimal("1.4826")  # MAD x 1.4826 estimates the standard deviation for normal data
@@ -28,6 +29,12 @@ class Policy:
     # --- PO / arithmetic
     po_tolerance: Decimal = Decimal("0.05")  # invoice (or all bills on a PO together) may exceed it by 5%
     contract_tolerance: Decimal = Decimal("0.005")  # unit price vs. a contract price written on an open PO
+    future_days: int = 1  # invoice dated more than this many days after it arrived -> FUTURE_DATED
+    sales_tax_exempt: bool = False  # client holds a sales-tax exemption certificate
+    # taxes an exemption doesn't cover (telecom/utility/regulatory); matched against printed tax-line labels
+    exempt_ok_taxes: str = r"communications?|telecom|\b9-?1-?1\b|e911|regulatory|universal service|\busf\b|franchise|excise|utility users|surcharge|\bfee"
+    vague_min_amount: Decimal = Decimal("250")  # VAGUE_DESCRIPTION: only for charges at least this large ...
+    vague_round_to: Decimal = Decimal("50")  # ... in round amounts
     math_tolerance: Decimal = Decimal("0.02")  # rounding slack, in dollars
     # --- duplicates
     dup_window_days: int = 3  # same vendor + same total within N days = possible duplicate
@@ -127,8 +134,9 @@ _BANK_NOTE = re.compile(
     re.I)
 
 
-def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> tuple[str | None, list[Flag]]:
-    """Return (vendor_id or None, flags)."""
+def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy, received: date | None = None,
+              text_method: str = "text") -> tuple[str | None, list[Flag]]:
+    """Return (vendor_id or None, flags). received: when the document arrived; text_method: text | ocr."""
     flags: list[Flag] = []
     warn = set(policy.warning_flags)
 
@@ -146,7 +154,16 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
                                    f"({ex.invoice_number}), charge lines and an amount due; treated as an invoice.")
         ex.doc_type = "invoice"
 
-    if ex.doc_type in ("statement", "other"):
+    if ex.doc_type == "invoice" and _looks_like_quote(raw_text):
+        ex.doc_type = "quote"  # an estimate / pro forma asks for no payment for delivered goods
+    if ex.doc_type == "invoice" and _lists_prior_invoices(ex):
+        ex.doc_type = "statement"  # its lines are earlier invoices and payments, not new charges
+    if ex.total is None and not ex.invoice_number:
+        flag("UNREADABLE_DOCUMENT", "Neither an invoice number nor a total could be read"
+                                    + (" from this scan" if text_method == "ocr" else "") + "; request a clean copy.")
+        ex.doc_type = "other"
+
+    if ex.doc_type in ("statement", "quote", "other"):
         return _vendor_id(ex, td), flags  # informational; a person reviews it
 
     # --- vendor
@@ -171,8 +188,14 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
         if d != dv and not d.endswith("." + dv):
             edits = _levenshtein(d, dv)
             if edits <= policy.domain_max_edits or _skeleton(d) == _skeleton(dv):
-                flag("LOOKALIKE_DOMAIN", f"Sender domain '{d}' is {edits} character edit(s) from "
-                                         f"{vendor.name}'s domain on file '{dv}'.")
+                why = f"Sender domain '{d}' is {edits} character edit(s) from {vendor.name}'s domain on file '{dv}'."
+                if text_method == "ocr" and ex.bank_account and _acct(ex.bank_account) == _acct(vendor.bank_account) \
+                        and not unicode_tricks(d):
+                    # a scan: OCR misreads letters; the money path (bank account) matches the vendor on file
+                    flags.append(Flag("LOOKALIKE_DOMAIN", why + " Read from a scan and the bank account matches "
+                                                               "the one on file, so likely an OCR misread.", False))
+                else:
+                    flag("LOOKALIKE_DOMAIN", why)
 
     # --- bank details vs. the vendor on file (or the vendor being imitated)
     note = _BANK_NOTE.search(raw_text)
@@ -180,6 +203,9 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
         extra = f" The document also asks to change payment details: '{_clip(note.group(0))}'." if note else ""
         flag("BANK_DETAILS_CHANGED", f"Remit-to account {ex.bank_account} differs from "
                                      f"{vendor.name}'s account on file ending {vendor.bank_account[-4:]}.{extra}")
+    elif vendor and (other := _printed_accounts(raw_text, vendor.bank_account)):
+        flag("BANK_DETAILS_CHANGED", f"The document prints payment account {other[0]}, which differs from "
+                                     f"{vendor.name}'s account on file ending {vendor.bank_account[-4:]}.")
     elif note:
         printed = "matches the account on file" if ex.bank_account else "is not printed"
         flag("BANK_CHANGE_VIA_NOTE", f"Document asks to change bank/payment details ('{_clip(note.group(0))}') "
@@ -216,7 +242,16 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
             if (po.get("status") or "open").strip().lower() == "closed":
                 flag("PO_CLOSED", f"PO {ex.po_number} is closed; new charges need a new or reopened PO.")
             if vendor_id and po["vendor_id"] != vendor_id:
-                flag("PO_NOT_FOUND", f"PO {ex.po_number} belongs to a different vendor.")
+                other = td.vendors.get(po["vendor_id"])
+                flag("PO_VENDOR_MISMATCH", f"PO {ex.po_number} was issued to "
+                                           f"{other.name if other else po['vendor_id']}, not to this vendor.")
+            issued, d_inv = _date(po.get("issued_date")), _date(ex.invoice_date)
+            if issued and d_inv and d_inv < issued:
+                flag("INVOICE_PREDATES_PO", f"Invoice dated {d_inv} is earlier than PO {ex.po_number} "
+                                            f"(issued {issued}): work billed before it was ordered.")
+            qty = _qty_over_po(ex, po, td)
+            if qty:
+                flag("QTY_EXCEEDS_PO", qty)
             if ex.total is not None:
                 amount = Decimal(po["amount"])
                 limit = amount * (1 + policy.po_tolerance)
@@ -236,10 +271,27 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
     elif vendor and vendor.requires_po and status == "exact":
         flag("PO_MISSING", f"{vendor.name} requires a PO and none is on the invoice.")
 
+    d_inv = _date(ex.invoice_date)
+    if d_inv and received and (d_inv - received).days > policy.future_days:
+        flag("FUTURE_DATED", f"Invoice is dated {d_inv}, after it was received ({received}).")
+    if policy.sales_tax_exempt and ex.tax and ex.tax > 0:
+        labels = [lab for lab, _ in ex.tax_lines] or ["tax"]
+        taxed = [lab for lab in labels if not re.search(policy.exempt_ok_taxes, lab, re.I)]
+        if taxed:
+            flag("TAX_ON_EXEMPT", f"Tax of {ex.tax} charged ('{taxed[0] or 'tax'}') although the client is sales-tax "
+                                  f"exempt; ask the vendor to reissue without it.")
+    vague = _vague(ex, policy)
+    if vague:
+        flag("VAGUE_DESCRIPTION", vague)
+    remit = _remit_changed(raw_text, vendor, td.remit_seen.get(vendor.vendor_id)) \
+        if vendor and status == "exact" else None
+    if remit:
+        flag("REMIT_ADDRESS_CHANGED", remit)
+
     if not vendor_id:
         return vendor_id, flags
     history = [b for b in td.bills if b.vendor_id == vendor_id]
-    d0 = _date(ex.invoice_date)
+    d0 = d_inv
 
     # --- duplicates (against history and everything processed so far)
     dup_found = False
@@ -252,7 +304,8 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy) -> t
                                       f"({b.invoice_date}, {b.total}).")
         elif ex.total is not None and d0:
             near = [b for b in history if b.total == ex.total and _date(b.invoice_date)
-                    and abs((_date(b.invoice_date) - d0).days) <= policy.dup_window_days]
+                    and abs((_date(b.invoice_date) - d0).days) <= policy.dup_window_days
+                    and not _different_charges(b, ex)]
             if near:
                 dup_found = True
                 flag("POSSIBLE_DUPLICATE", f"Same total {ex.total} as invoice {near[0].invoice_number} "
@@ -331,9 +384,18 @@ def _altered_duplicate(ex: Extracted, history: list[Bill], d0: date | None, p: P
 def _split_invoice(ex: Extracted, history: list[Bill], d0: date, p: Policy) -> str | None:
     limit = p.approval_limit
     lo = limit * (1 - p.split_band)
+    cur = _invno(ex.invoice_number or "")
+    if ex.total < limit:
+        # two or more invoices from the vendor dated within a day, each under the limit, together over it
+        same_day = [b for b in history if b.total < limit and _invno(b.invoice_number) != cur
+                    and _date(b.invoice_date) and abs((_date(b.invoice_date) - d0).days) <= 1]
+        both = ex.total + sum((b.total for b in same_day), Decimal(0))
+        if same_day and both > limit:
+            others = ", ".join(f"{b.invoice_number} ({b.invoice_date}, {b.total})" for b in same_day)
+            return (f"Total {ex.total} plus {others} from the same vendor within a day comes to {both}, over the "
+                    f"approval limit {limit}, although each is under it. Route to an approver above the limit.")
     if not (lo <= ex.total < limit):
         return None
-    cur = _invno(ex.invoice_number or "")
     peers = [b for b in history if lo <= b.total < limit and _invno(b.invoice_number) != cur
              and _date(b.invoice_date) and abs((_date(b.invoice_date) - d0).days) <= p.split_window_days]
     combined = ex.total + sum((b.total for b in peers), Decimal(0))
@@ -399,47 +461,181 @@ def _priced(li: LineItem) -> bool:
     return li.quantity is not None and li.unit_price is not None and li.unit_price > 0
 
 
-_CONTRACT = re.compile(
-    r"(?P<item>[^;,.]*?)\s+at\s+(?:a\s+)?(?:contract(?:ed)?\s+price\s+(?:of\s+)?)?\$(?P<price>[\d,]+\.\d{2,4})"
-    r"\s*/\s*(?P<unit>[a-z]+)(?:[^;]*?\bthrough\s+(?P<until>\d{4}-\d{2}-\d{2}))?", re.I)
-
-
 def contract_prices(po: dict) -> list[dict]:
-    """Unit prices a PO states in its description, e.g. "all-purpose flour 50-lb (AP-50) at contract price
-    $38.50/bag fixed through 2026-12-31" -> [{item, unit_price, until}]."""
-    out = []
-    for m in _CONTRACT.finditer(po.get("description") or ""):
-        item = re.sub(r"\([^)]*\)", " ", m.group("item"))  # drop "(AP-50)" style codes
-        item = re.split(r"[-:]\s", item)[-1]  # text after "Blanket PO ... - "
-        if _desc_key(item):
-            out.append({"item": item.strip(), "unit_price": Decimal(m.group("price").replace(",", "")),
-                        "until": _date(m.group("until")) if m.group("until") else None})
-    return out
+    """PO lines that state a unit price: [{description, qty, unit_price, until}] (see ap/po.py)."""
+    return [l for l in po_lines(po) if l["unit_price"] is not None]
+
+
+def _po_item_matches(po_desc: str, line_desc: str) -> bool:
+    want = set(_desc_key(po_desc).split())
+    return bool(want) and want <= set(_desc_key(line_desc).split())
 
 
 def _contract_prices(ex: Extracted, vendor_id: str, td, d0: date, p: Policy) -> list[str]:
     """A unit price above the price fixed on one of this vendor's open POs (in force on the invoice date)."""
     out = []
-    for po in td.pos.values():
-        if po.get("vendor_id") != vendor_id or (po.get("status") or "open").lower() == "closed":
-            continue
+    pos = [po for po in td.pos.values() if po.get("vendor_id") == vendor_id
+           and (po.get("status") or "open").lower() != "closed"]
+    cited = (ex.po_number or "").strip()
+    pos.sort(key=lambda po: po.get("po_number") != cited)  # the PO the invoice cites first
+    done = set()
+    for po in pos:
         issued = _date(po.get("issued_date")) or date.min
         for c in contract_prices(po):
-            if not (issued <= d0 and (c["until"] is None or d0 <= c["until"])):
+            until = c["until"] if isinstance(c["until"], date) else _date(c["until"])
+            if not (issued <= d0 and (until is None or d0 <= until)):
                 continue
-            want = set(_desc_key(c["item"]).split())
-            for li in ex.line_items:
-                if not _priced(li) or _agreed(vendor_id, li, d0, p):
+            for k, li in enumerate(ex.line_items):
+                if k in done or not _priced(li) or _agreed(vendor_id, li, d0, p):
                     continue
                 if _lumped(li) and li.unit_price >= c["unit_price"] * Decimal("1.9"):
                     continue  # "1 x amount" worth several units: the quantity wasn't read, not a price
-                if want <= set(_desc_key(li.description).split()) and \
-                        li.unit_price > c["unit_price"] * (1 + p.contract_tolerance):
-                    rise = (li.unit_price / c["unit_price"] - 1) * 100
-                    until = f" through {c['until']}" if c["until"] else ""
-                    out.append(f"'{li.description}' billed at {li.unit_price}, {rise:.1f}% above the contract price "
-                               f"{c['unit_price']} on PO {po['po_number']}{until}")
+                if _po_item_matches(c["description"], li.description):
+                    done.add(k)
+                    if li.unit_price > c["unit_price"] * (1 + p.contract_tolerance):
+                        rise = (li.unit_price / c["unit_price"] - 1) * 100
+                        till = f" through {until}" if until else ""
+                        out.append(f"'{li.description}' billed at {li.unit_price}, {rise:.1f}% above the contract "
+                                   f"price {c['unit_price']} on PO {po['po_number']}{till}")
     return out
+
+
+def _qty_over_po(ex: Extracted, po: dict, td) -> str | None:
+    """Quantity billed for a PO line (this invoice plus earlier bills on the PO) above the quantity ordered."""
+    prior = [b for b in td.bills if b.po_number == po.get("po_number") and not b.held and b.lines
+             and _invno(b.invoice_number) != _invno(ex.invoice_number or "")]
+    for pl in po_lines(po):
+        if pl["qty"] is None:
+            continue
+        now = sum((li.quantity for li in ex.line_items if li.quantity and
+                   _po_item_matches(pl["description"], li.description)), Decimal(0))
+        if not now:
+            continue
+        before = sum((li.quantity for b in prior for li in b.lines if li.quantity and
+                      _po_item_matches(pl["description"], li.description)), Decimal(0))
+        if now + before > pl["qty"]:
+            extra = f" ({before} already billed)" if before else ""
+            return (f"'{pl['description']}': {now} billed{extra}, but PO {po['po_number']} orders only "
+                    f"{pl['qty']:g}.")
+    return None
+
+
+_QUOTE_HEAD = re.compile(r"^\s*(price\s+|sales\s+)?(quot(e|ation)|estimate|pro[\s-]?forma(\s+invoice)?|proposal)\b.{0,40}$",
+                         re.I)
+
+
+def _looks_like_quote(text: str) -> bool:
+    head = [ln for ln in text.splitlines() if ln.strip()][:15]
+    return any(_QUOTE_HEAD.match(ln) for ln in head)
+
+
+def _lists_prior_invoices(ex: Extracted) -> bool:
+    lines = [li for li in ex.line_items if li.amount is not None]
+    if len(lines) < 2:
+        return False
+    refs = sum(1 for li in lines if _PRIOR_REF.search(li.description or ""))
+    return refs * 2 > len(lines)
+
+
+_GENERIC = set("""services service consulting consultation consultancy professional work performed labor labour
+misc miscellaneous project projects fee fees support adjustment adjustments other general charge charges as per
+agreement agreed discussed various items rendered for the of and to on our your period invoice billing assistance
+special additional extra advisory admin administrative expenses expense costs cost sundry review time amount due
+retainer discussion discussions requested request requests misc. hourly hours""".split())
+
+
+def _vague(ex: Extracted, p: Policy) -> str | None:
+    lines = [li for li in ex.line_items if li.amount is not None]
+    if not lines or ex.total is None or abs(ex.total) < p.vague_min_amount:
+        return None
+    for li in lines:
+        d = (li.description or "").casefold()
+        words = re.findall(r"[a-z]+", d)
+        if re.search(r"\d", d) or not words or any(w not in _GENERIC for w in words):
+            return None  # has a date, quantity, code, site, or a concrete noun
+        if li.amount % p.vague_round_to != 0 or (li.quantity not in (None, 1)):
+            return None
+    descs = "; ".join(f"'{li.description}' {li.amount}" for li in lines)
+    return f"Charges are too vague to verify ({descs}): no scope, dates, quantities or site. Ask for detail."
+
+
+_REMIT = re.compile(r"remit|make\s+checks?\s+payable|mail\s+(your\s+)?(payments?|checks?)|send\s+(your\s+)?payments?"
+                    r"|payment\s+address|lockbox", re.I)
+_STREET = re.compile(r"\b(\d{1,6})\s+[A-Za-z0-9.' ]*\b(st|street|ave|avenue|rd|road|blvd|boulevard|lane|ln|way|dr|drive"
+                     r"|pkwy|parkway|ct|court|sq|square|plaza|hwy|highway|pl|place|ter|terrace|cir|circle|row|wharf)\b\.?", re.I)
+_BOX = re.compile(r"\bp\.?\s?o\.?\s*box\s*(\d+)", re.I)
+_ZIP = re.compile(r"\b[A-Z]{2}\s+(\d{5})(?:-\d{4})?\b")
+
+
+def remit_numbers(text: str) -> frozenset:
+    """Zip, PO box and street numbers printed in the document's remit-to section(s)."""
+    out = set()
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if _REMIT.search(ln) and not re.search(r"\b(ach|wire|bank|routing|eft)\b", ln, re.I):
+            chunk = " ".join(lines[i:i + 4])
+            out |= set(_ZIP.findall(chunk)) | {"box" + b for b in _BOX.findall(chunk)} | \
+                {m.group(1) for m in _STREET.finditer(chunk)}
+    return frozenset(out)
+
+
+def _remit_changed(text: str, vendor, seen: set | None = None) -> str | None:
+    """A remit-to (check mailing) address in a different place than the vendor's address on file, or different
+    from the remit address the vendor has printed on earlier accepted invoices."""
+    addr = getattr(vendor, "address", "") or ""
+    if not addr:
+        return None
+    nums = remit_numbers(text)
+    zips_on_file = set(_ZIP.findall(addr))
+    on_file_all = zips_on_file | {"box" + b for b in _BOX.findall(addr)} | {m.group(1) for m in _STREET.finditer(addr)}
+    if not nums or nums <= on_file_all:
+        return None
+    new_zip = {z for z in nums if z.isdigit() and len(z) == 5} - zips_on_file
+    usual = seen or set()
+    if not new_zip and (not usual or nums in usual):
+        return None  # same area, and the vendor's usual remit address (e.g. its lockbox) or the first one seen
+    where = f"zip {', '.join(sorted(new_zip))} instead of {', '.join(sorted(zips_on_file))}" if new_zip \
+        else "a different address from the one on its earlier invoices"
+    return (f"Remit-to address on the document is in {where} ({vendor.name}'s address on file: '{addr}'). "
+            f"Confirm with the vendor using contact details on file.")
+
+
+_ACCT_IN_TEXT = re.compile(r"\b(?:acct|account|a/c|iban)\b\.?\s*(?:no\.?|number|#)?\s*[:#]?\s*([A-Z0-9][A-Z0-9*\-]{5,})",
+                           re.I)
+_BANK_LINE = re.compile(r"\b(bank|ach|wire|routing|aba|iban|swift|eft|deposit|beneficiary)\w*", re.I)
+_NOT_BANK_ACCT = re.compile(r"\b(customer|client|your|cust\.?|member|billing|utility|service)\s*$", re.I)
+
+
+def _printed_accounts(text: str, on_file: str) -> list[str]:
+    """Payment account numbers printed on bank/remittance lines that differ from the account on file.
+    A backstop for when the model doesn't copy the account: the money check runs on the raw text too."""
+    out = []
+    want = _acct(on_file or "")
+    for ln in text.splitlines():
+        if not _BANK_LINE.search(ln):
+            continue
+        for m in _ACCT_IN_TEXT.finditer(ln):
+            if _NOT_BANK_ACCT.search(ln[:m.start()]):
+                continue  # "customer account 0012345": the client's account with the vendor
+            tok = m.group(1).rstrip("-.")
+            if sum(c.isdigit() for c in tok) < 6:
+                continue  # a short customer/reference number, not a bank account
+            got = _acct(tok)
+            if "*" in tok or re.search(r"x{3,}", tok, re.I):
+                if want and got.replace("*", "").lstrip("X")[-4:] == want[-4:]:
+                    continue  # masked, same last four
+            elif not want or got == want or want.endswith(got) or got.endswith(want):
+                continue
+            out.append(tok)
+    return out
+
+
+def _different_charges(b: Bill, ex: Extracted) -> bool:
+    """Same total, but the line items show different goods/services (e.g. the same service at two sites)."""
+    if not b.lines or not ex.line_items:
+        return False
+    key = lambda li: " ".join((li.description or "").casefold().split())  # noqa: E731
+    return sorted(map(key, b.lines)) != sorted(map(key, ex.line_items))
 
 
 def _lumped(li: LineItem) -> bool:

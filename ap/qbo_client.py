@@ -355,7 +355,21 @@ def fetch_open_pos(c: QBOClient) -> list[dict]:
                     "qbo_vendor_id": str((p.get("VendorRef") or {}).get("value", "")),
                     "amount": str(p.get("TotalAmt", "0")), "issued_date": p.get("TxnDate", ""),
                     "status": str(p.get("POStatus", "Open")).lower(),
-                    "description": p.get("Memo") or p.get("PrivateNote") or ""})
+                    "description": p.get("Memo") or p.get("PrivateNote") or "",
+                    "lines": _po_lines(p)})
+    return out
+
+
+def _po_lines(p: dict) -> list[dict]:
+    """Item lines of a QuickBooks PurchaseOrder: ordered quantity and unit price per item."""
+    out = []
+    for ln in p.get("Line") or []:
+        d = ln.get("ItemBasedExpenseLineDetail")
+        if not d:
+            continue
+        name = (d.get("ItemRef") or {}).get("name", "")
+        out.append({"description": ln.get("Description") or name, "qty": d.get("Qty"),
+                    "unit_price": d.get("UnitPrice"), "until": None})
     return out
 
 
@@ -390,11 +404,13 @@ def load_tenant_from_qbo(tenant_id: str, c: QBOClient, vendor_map: dict[str, str
         vid = ours(v["qbo_id"])
         m = local.get(vid, {})
         vendors[vid] = Vendor(vid, v["name"], v["email"] or m.get("email", ""), m.get("bank_account", ""),
-                              str(m.get("requires_po", "")).strip().lower() in ("true", "yes", "1", "y"))
+                              str(m.get("requires_po", "")).strip().lower() in ("true", "yes", "1", "y"),
+                              m.get("address", ""))
     pos = {p["po_number"]: {"po_number": p["po_number"], "tenant_id": tenant_id,
                             "vendor_id": ours(p["qbo_vendor_id"]), "amount": p["amount"],
                             "issued_date": p["issued_date"], "status": p["status"],
-                            "description": p.get("description", "")} for p in fetch_open_pos(c)}
+                            "description": p.get("description", ""), "lines": p.get("lines", [])}
+            for p in fetch_open_pos(c)}
     bills = [Bill(ours(b["qbo_vendor_id"]), b["doc_number"], b["txn_date"], Decimal(b["total"]), "history")
              for b in fetch_recent_bills(c, date.today() - timedelta(days=bills_since_days))]
     return TenantData(tenant_id, vendors, pos, bills)

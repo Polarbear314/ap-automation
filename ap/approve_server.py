@@ -201,10 +201,14 @@ def make_handler(app: App):
             if decision is None:
                 return self._error(400, "Unknown decision.")
             try:
-                item = app.store.decide(item_id, decision, app.user, f.get("note", ""))
+                item = app.store.decide(item_id, decision, app.user, f.get("note", ""),
+                                        verified_callback=f.get("verified_callback") == "on")
             except DecisionError as e:
                 return self._redirect("/?" + urlencode({"err": str(e), "id": item_id}))
-            return self._redirect("/?" + urlencode({"done": f"{item.status}", "id": item.id}))
+            done = item.status
+            if item.status == "pending" and item.first_by:
+                done = "first approval recorded; a second person must approve"
+            return self._redirect("/?" + urlencode({"done": done, "id": item.id}))
 
         # ------------------------------------------------------------ views
         def _pdf(self, raw_id: str):
@@ -259,6 +263,15 @@ def make_handler(app: App):
             note_ph = ("Required: why are you overriding the flags?" if kind == "hold" else "Note (optional)")
             req = " required" if kind == "hold" else ""  # browser hint; enforced server-side in store.decide
             sender = f' &middot; from {escape(it.sender)}' if it.sender else ""
+            callback = ('<label class="callback"><input type="checkbox" name="verified_callback"> '
+                        'Verified by call-back to the vendor at the phone number <b>on file</b> (not one on the '
+                        'invoice or email)</label>') if app.store.needs_callback(it) else ""
+            two = ""
+            if app.store.needs_two(it):
+                two = (f'<p class="warn">First approval by {escape(it.first_by)} ({escape(it.first_at or "")}): '
+                       f'{escape(it.first_note or "")}. Needs a second, different approver.</p>' if it.first_by
+                       else '<p class="muted">Needs two different approvers (over the approval limit or '
+                            'overriding a fraud flag).</p>')
             return (
                 f'<div class="card {kind}"><div class="row">'
                 f'<span class="vendor">{escape(it.vendor or "(no vendor name)")}</span>'
@@ -267,11 +280,12 @@ def make_handler(app: App):
                 f'<span class="badge {kind}">{escape(it.action)}</span>{pdf}</div>'
                 f'<div class="muted">#{it.id} &middot; {escape(it.doc_id)}'
                 f'{" &middot; QBO " + escape(it.qbo_ref) if it.qbo_ref else ""}{sender}</div>'
-                f'{flags_html}'
+                f'{flags_html}{two}'
                 f'<form class="decide" method="post" action="/decide">'
                 f'<input type="hidden" name="csrf" value="{escape(app.csrf)}">'
                 f'<input type="hidden" name="id" value="{it.id}">'
                 f'<input type="text" name="note" maxlength="2000" placeholder="{note_ph}" aria-label="note"{req}>'
+                f'{callback}'
                 f'<button class="approve" name="decision" value="approve">Approve</button>'
                 f'<button class="reject" name="decision" value="reject" formnovalidate>Reject</button>'
                 f'</form></div>')
@@ -309,7 +323,9 @@ def main(argv=None):
         with args.vendors.open() as f:
             names = {r["vendor_id"]: r["name"] for r in csv.DictReader(f) if r["tenant_id"] == args.tenant}
         qbo = RealQuickBooks(client, TenantQBOConfig.load(args.tenant, settings.token_dir), names)
-    store = ApprovalStore(check_tenant(args.tenant), qbo=qbo)
+    from .rules import Policy
+    store = ApprovalStore(check_tenant(args.tenant), qbo=qbo,
+                          approval_limit=Policy.for_tenant(args.tenant, ROOT).approval_limit)
     app = App(store, args.user, [data_dir(), ROOT / "testset" / "data" / "invoices", *args.pdf_root])
     srv = make_server(app, args.port)
     port = srv.server_address[1]

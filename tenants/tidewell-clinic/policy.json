@@ -1,0 +1,48 @@
+{
+ "_comment": "Proposed by scripts/calibrate_policy.py on 2026-12-08 from testset_blind2/data. Review before copying into policy.json.",
+ "po_tolerance": "0.05",
+ "contract_tolerance": "0.005",
+ "math_tolerance": "0.02",
+ "dup_window_days": 3,
+ "dup_altered_window_days": 60,
+ "dup_altered_min_lines": 2,
+ "unusual_k": "9.5",
+ "unusual_scale_floor": "0.10",
+ "robust_min_history": 6,
+ "min_history": 3,
+ "unusual_vs_max": "2.0",
+ "unusual_vs_median": "3.0",
+ "approval_limit": "7500.00",
+ "split_band": "0.10",
+ "split_window_days": 7,
+ "price_tolerance": "0.15",
+ "price_k": "3",
+ "price_history_n": 4,
+ "price_volatility_n": 12,
+ "price_min_history": 4,
+ "price_match_ratio": 0.9,
+ "drift_months": 4,
+ "drift_total": "0.08",
+ "price_agreements": {},
+ "domain_max_edits": 2,
+ "bill_to_names": [
+  "Tidewell Community Health Clinic, Inc."
+ ],
+ "bill_to_match_ratio": 0.85,
+ "warning_flags": [
+  "SUSPICIOUS_INSTRUCTIONS"
+ ],
+ "_rationale": {
+  "unusual_k": "Leave-one-out robust z over 55 paid bills: largest legitimate z is 4.65 (V211 TMG-26-0774), 95th pct 4.27. k = max(6, 2 x largest) = 9.5.",
+  "unusual_scale_floor": "Kept 0.10: vendors with a fixed monthly amount have MAD 0, so the scale is floored at 10% of the median.",
+  "dup_window_days": "Gaps between a vendor's consecutive paid bills: shortest 14, 5th pct 14, median 17 days. Window = 5th pct / 4, clamped 1-7 = 3 (a resend arrives within days; regular bills don't).",
+  "split_window_days": "Half the 5th-percentile gap (14 days), clamped 3-14 = 7: split invoices arrive closer together than a normal billing cycle.",
+  "dup_altered_window_days": "3 x median gap (17 days), clamped 60-180 = 60.",
+  "po_tolerance": "10 paid bills with a PO: largest overrun 0.0%, 95th pct 0.0%. Tolerance = max(5%, 95th pct + 1 pt) = 5%.",
+  "price_tolerance": "No line-level history (bill_lines.csv absent); kept 0.15. Re-run once processed bills have accumulated line items.",
+  "approval_limit": "Not derivable from bills; carried over from current policy (None). For context, paid bills: median 836.39, 90th pct 4,065.75, max 6,251.38.",
+  "bill_to_names": "Carried over: the tenant's legal name(s) and DBAs.",
+  "warning_flags": "Carried over: flags that warn without holding the invoice."
+ },
+ "sales_tax_exempt": true
+}

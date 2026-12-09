@@ -9,7 +9,7 @@ import sys
 import threading
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import unquote_plus, urlencode
 
 import pytest
 
@@ -75,8 +75,8 @@ def req(s, method, path, body=None, cookie=True, headers=None):
     return r, data
 
 
-def decide(s, item_id, decision, note="", csrf=True):
-    form = {"id": item_id, "decision": decision, "note": note}
+def decide(s, item_id, decision, note="", csrf=True, **extra):
+    form = {"id": item_id, "decision": decision, "note": note, **extra}
     if csrf:
         form["csrf"] = s["app"].csrf
     return req(s, "POST", "/decide", form)
@@ -151,10 +151,16 @@ def test_hold_approval_requires_note(server):
     r, _ = decide(server, hid, "approve", note="")
     assert r.status == 303 and "err=" in r.getheader("Location")
     assert server["store"].get(hid).status == "pending"
+    # a bank change also needs a call-back to the number on file ...
     r, _ = decide(server, hid, "approve", note="Verified by phone with known contact")
-    assert r.status == 303 and "done=approved" in r.getheader("Location")
+    assert "err=" in r.getheader("Location") and server["store"].get(hid).status == "pending"
+    # ... and two different people
+    r, _ = decide(server, hid, "approve", note="Called the number on file", verified_callback="on")
+    assert r.status == 303 and "second" in unquote_plus(r.getheader("Location"))
     item = server["store"].get(hid)
-    assert item.status == "approved" and item.note == "Verified by phone with known contact"
+    assert item.status == "pending" and item.first_by
+    item = server["store"].decide(hid, "approved", "second-approver", "Agreed", verified_callback=True)
+    assert item.status == "approved" and "Called the number on file" in item.note
 
 
 def test_decision_persisted_and_recorded_in_fake_ledger(server):

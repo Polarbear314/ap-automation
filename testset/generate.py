@@ -783,6 +783,9 @@ def render_scanned(d: Doc, path: Path, rng: random.Random):
 # --------------------------------------------------------------------------- output
 
 def answer_record(d: Doc, file: str) -> dict:
+    # Convention shared with the later test sets: credit notes are recorded with positive amounts
+    # (doc_type carries the sign), however the PDF prints them.
+    m = (lambda x: abs(x) if x is not None else None) if d.doc_type == "credit_note" else (lambda x: x)
     return {
         "doc_id": d.doc_id,
         "file": file,
@@ -799,13 +802,13 @@ def answer_record(d: Doc, file: str) -> dict:
             "due_date": d.due_date.isoformat() if d.due_date else None,
             "po_number": d.po_number,
             "currency": "USD",
-            "subtotal": str(d.subtotal),
-            "tax": str(d.tax),
-            "total": str(d.total),
-            "printed_total": str(_shown_total(d)),
+            "subtotal": str(m(d.subtotal)),
+            "tax": str(m(d.tax)),
+            "total": str(m(d.total)),
+            "printed_total": str(m(_shown_total(d))),
             "bank_account": d.bank_account,
-            "line_items": [{"description": l.description, "quantity": str(l.quantity),
-                            "unit_price": str(l.unit_price), "amount": str(l.amount)} for l in d.lines],
+            "line_items": [{"description": l.description, "quantity": str(m(l.quantity)),
+                            "unit_price": str(m(l.unit_price)), "amount": str(m(l.amount))} for l in d.lines],
         },
         "expected_flags": sorted(d.expected_flags),
         "should_create_bill": d.should_create_bill,

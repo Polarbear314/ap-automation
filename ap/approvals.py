@@ -8,15 +8,23 @@ approved, in this store and in the QuickBooks boundary (see `record_decision_in_
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from .config import check_tenant, data_dir
 from .models import Result
 
 ACTIONS = ("draft_bill", "draft_vendor_credit", "hold", "review")
+
+# Changes to where money goes: approving needs a call-back to the vendor at the number ON FILE.
+VERIFY_FLAGS = {"BANK_DETAILS_CHANGED", "BANK_CHANGE_VIA_NOTE", "REMIT_ADDRESS_CHANGED"}
+# Overriding these fraud holds needs a second, different approver (as does anything over the limit).
+TWO_PERSON_FLAGS = VERIFY_FLAGS | {"VENDOR_LOOKALIKE", "LOOKALIKE_DOMAIN", "DUPLICATE_INVOICE", "POSSIBLE_DUPLICATE",
+                                   "DUPLICATE_ALTERED", "SUSPICIOUS_INSTRUCTIONS", "SPLIT_INVOICE"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -40,7 +48,10 @@ CREATE TABLE IF NOT EXISTS items (
     note           TEXT,
     created_at     TEXT NOT NULL,
     doc_type       TEXT,
-    extracted_json TEXT                  -- extracted fields, so approval can create the QuickBooks entry
+    extracted_json TEXT,                 -- extracted fields, so approval can create the QuickBooks entry
+    first_by       TEXT,                 -- first of two approvers, when two are required
+    first_at       TEXT,
+    first_note     TEXT
 );
 CREATE INDEX IF NOT EXISTS items_status ON items(status);
 """
@@ -72,6 +83,12 @@ class Item:
     created_at: str
     doc_type: str | None = None
     extracted: dict | None = None
+    first_by: str | None = None
+    first_at: str | None = None
+    first_note: str | None = None
+
+    def blocking_codes(self) -> set[str]:
+        return {f.get("code") for f in self.flags if f.get("blocking", True)}
 
     @classmethod
     def from_row(cls, r: sqlite3.Row) -> "Item":
@@ -88,17 +105,19 @@ def default_path(tenant: str) -> Path:
 
 
 class ApprovalStore:
-    def __init__(self, tenant: str, path: Path | None = None, qbo=None):
+    def __init__(self, tenant: str, path: Path | None = None, qbo=None, approval_limit=None):
         """qbo: a QuickBooks client with creates_on_approval=True (the real client). When given, approving
-        a draft (or an overridden hold) creates the Bill / Vendor Credit in QuickBooks at that moment."""
+        a draft (or an overridden hold) creates the Bill / Vendor Credit in QuickBooks at that moment.
+        approval_limit: totals above it need two different approvers (the tenant policy's approval_limit)."""
         self.tenant = check_tenant(tenant)
         self.path = path or default_path(tenant)
         self.qbo = qbo
+        self.approval_limit = None if approval_limit in (None, "") else Decimal(str(approval_limit))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.executescript(SCHEMA)
             cols = {r[1] for r in db.execute("PRAGMA table_info(items)")}
-            for col in ("doc_type", "extracted_json"):  # migrate stores created before these columns
+            for col in ("doc_type", "extracted_json", "first_by", "first_at", "first_note"):  # migrate old stores
                 if col not in cols:
                     db.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
 
@@ -125,8 +144,24 @@ class ApprovalStore:
                  json.dumps(ex.to_json())))
             return cur.lastrowid if cur.rowcount else None
 
-    def decide(self, item_id: int, decision: str, decided_by: str, note: str = "") -> Item:
-        """Approve or reject a pending item. Approving a HOLD requires a note explaining the override."""
+    def needs_two(self, item: Item) -> bool:
+        """Two different approvers: above the approval limit, or overriding a fraud hold."""
+        total = None
+        try:
+            total = abs(Decimal(item.total)) if item.total else None
+        except Exception:
+            pass
+        over = self.approval_limit is not None and total is not None and total > self.approval_limit
+        return over or (item.action == "hold" and bool(item.blocking_codes() & TWO_PERSON_FLAGS))
+
+    def needs_callback(self, item: Item) -> bool:
+        return item.action == "hold" and bool(item.blocking_codes() & VERIFY_FLAGS)
+
+    def decide(self, item_id: int, decision: str, decided_by: str, note: str = "",
+               verified_callback: bool = False) -> Item:
+        """Approve or reject a pending item. Approving a HOLD requires a note explaining the override; a
+        change of bank/remit details also requires a call-back to the vendor at the number on file; and
+        large or fraud-flagged approvals need a second, different approver. Rejecting needs one person."""
         if decision not in ("approved", "rejected"):
             raise DecisionError("decision must be 'approved' or 'rejected'")
         note = (note or "").strip()[:2000]
@@ -137,6 +172,27 @@ class ApprovalStore:
             raise DecisionError(f"item already {item.status}")
         if decision == "approved" and item.action == "hold" and not note:
             raise DecisionError("approving a held item requires a note explaining why the flags are overridden")
+        if decision == "approved" and self.needs_callback(item) and not verified_callback:
+            raise DecisionError("the payment details changed: call the vendor at the phone number ON FILE (never one "
+                                "printed on the invoice or in the email), confirm the change, then tick "
+                                "'verified by call-back'")
+        if decision == "approved" and item.doc_type in (None, "invoice") and item.vendor_id and item.invoice_number:
+            dup = self._approved_same_number(item)
+            if dup:
+                raise DecisionError(f"invoice {item.invoice_number} from this vendor was already approved "
+                                    f"(item #{dup.id}, {dup.decided_at}); not booking it twice")
+        if decision == "approved" and self.needs_two(item):
+            if item.first_by is None:
+                with self._db() as db:
+                    cur = db.execute("UPDATE items SET first_by=?, first_at=?, first_note=? "
+                                     "WHERE id=? AND status='pending' AND first_by IS NULL",
+                                     (decided_by, _now(), note or None, item_id))
+                    if cur.rowcount != 1:
+                        raise DecisionError("item was decided concurrently")
+                return self.get(item_id)  # still pending: waits for a second approver
+            if item.first_by == decided_by:
+                raise DecisionError(f"a second, different person must approve this (first approval by {decided_by})")
+            note = f"{item.first_by}: {item.first_note or '-'} | {decided_by}: {note or '-'}"
         qbo_ref = item.qbo_ref
         if decision == "approved" and self.qbo is not None and qbo_ref is None and item.action != "review":
             qbo_ref = self._create_in_qbo(item)  # raises DecisionError and leaves the item pending on failure
@@ -168,6 +224,14 @@ class ApprovalStore:
             raise
         except Exception as e:  # QuickBooks error: keep the item pending so it can be retried
             raise DecisionError(f"QuickBooks rejected it, item left pending: {e}") from e
+
+    def _approved_same_number(self, item: Item) -> Item | None:
+        want = _invno(item.invoice_number)
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM items WHERE status='approved' AND vendor_id=? AND id!=?",
+                              (item.vendor_id, item.id)).fetchall()
+        return next((Item.from_row(r) for r in rows if _invno(r["invoice_number"]) == want
+                     and (r["doc_type"] or "invoice") == "invoice"), None)
 
     # ------------------------------------------------------------------ reads
     def get(self, item_id: int) -> Item | None:
@@ -215,3 +279,7 @@ def record_decision_in_qbo(item: Item) -> None:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _invno(s: str | None) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (s or "").upper())

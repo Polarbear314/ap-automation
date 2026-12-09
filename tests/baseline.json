@@ -1,0 +1,6 @@
+{
+ "testset": {"correct": 61, "of": 61, "let_through": 0},
+ "testset_holdout": {"correct": 66, "of": 67, "let_through": 0},
+ "testset_blind2": {"correct": 68, "of": 70, "let_through": 0},
+ "testset_blind3": {"correct": 65, "of": 84, "let_through": 9}
+}
