@@ -100,7 +100,8 @@ class ClientFacts:
 
     @classmethod
     def for_tenant(cls, tenant_id: str, root: Path) -> "ClientFacts":
-        path = Path(root) / "tenants" / tenant_id / "facts.json"
+        from .config import tenant_dir
+        path = tenant_dir(tenant_id, root) / "facts.json"
         return cls.from_dict(json.loads(path.read_text())) if path.exists() else cls()
 
     # ------------------------------------------------------------ lookups

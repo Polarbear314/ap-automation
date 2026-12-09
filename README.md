@@ -85,6 +85,12 @@ Rules that need no facts: `QTY_EXCEEDS_DELIVERED` (quantity above the invoice's 
 delivery tickets), `SURCHARGE_NOT_AGREED` (surcharge the PO text excludes or caps), contract price lists on
 POs (`PRICE_CREEP`), and line extension errors (`TOTALS_MISMATCH` when qty × unit price ≠ amount).
 
+**Onboarding a client.** `python -m ap.onboard init|import|check --tenant <id>` scaffolds the client's
+policy and facts, imports its CSV export, and checks everything against everything else (vendors with no
+phone or bank account on file, POs or facts naming unknown vendors, template placeholders, fewer than two
+approvers...) with a go/no-go verdict. Real client files live in `<data dir>/clients/<id>/` and
+`<data dir>/tenants/<id>/`, never in the repo; they take precedence over `tenants/<id>/`.
+
 **Calibration.** `scripts/calibrate_policy.py --tenant cobalt-ridge --data testset/data` derives thresholds
 from the tenant's paid bills (leave-one-out robust z for `unusual_k`, day gaps between bills for the
 duplicate/split windows, PO overrun percentiles, unit-price moves when line history exists) and writes

@@ -37,8 +37,11 @@ on file.
    Still to do per client: create an account for each approver (never shared), give each their
    authenticator secret privately, disable accounts when people leave, and if approvers work from other
    machines run the page on an office server with a TLS certificate (`--host/--tls-cert/--tls-key/--public-host`).
-2. **Vendor master from the client.** Use real bank accounts, remit addresses, email domains,
-   `requires_po` settings and phone numbers for call-backs, verified independently of any invoice.
+2. **Onboard the client with `python -m ap.onboard`** (`init`, then `import --from <export folder>`, then
+   `check`). Real client files stay in the data directory, outside the repo and OneDrive. Use real bank
+   accounts, remit addresses, email domains, `requires_po` settings and **phone numbers** (call-backs use
+   only the number on file), verified independently of any invoice. `check` must report no FAIL before the
+   first invoice is processed.
 3. **Tenant policy.** Run `scripts/calibrate_policy.py` on the client's paid-bill history. Then set
    by hand the facts it cannot infer: `approval_limit`, `bill_to_names` (legal name and DBAs),
    `sales_tax_exempt`, and contract prices if they are not on the POs.

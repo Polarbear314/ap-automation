@@ -106,7 +106,8 @@ class Policy:
 
     @classmethod
     def for_tenant(cls, tenant_id: str, root: Path) -> "Policy":
-        return cls.load(Path(root) / "tenants" / tenant_id / "policy.json")
+        from .config import tenant_dir
+        return cls.load(tenant_dir(tenant_id, root) / "policy.json")
 
     def to_dict(self) -> dict:
         return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in asdict(self).items()}

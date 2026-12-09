@@ -20,6 +20,19 @@ def data_dir() -> Path:
     return Path(os.environ.get("AP_DATA_DIR", Path.home() / ".cache" / "ap_automation")).expanduser()
 
 
+def tenant_dir(tenant: str, root: Path = ROOT) -> Path:
+    """Where a tenant's policy.json and facts.json live. A real client's configuration is confidential, so it
+    lives in the data directory (<data dir>/tenants/<id>/, outside the repo and OneDrive) and wins when it
+    exists; the repo's tenants/<id>/ holds the fictional test clients."""
+    private = data_dir() / "tenants" / check_tenant(tenant)
+    return private if private.exists() else Path(root) / "tenants" / tenant
+
+
+def client_data_dir(tenant: str) -> Path:
+    """A real client's vendor master, POs and bill history (CSV), outside the repo and OneDrive."""
+    return data_dir() / "clients" / check_tenant(tenant)
+
+
 def check_tenant(tenant: str) -> str:
     """Tenant ids become path components, so allow only a safe slug."""
     if not _TENANT_RE.match(tenant or ""):

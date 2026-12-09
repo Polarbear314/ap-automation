@@ -81,8 +81,10 @@ button.link{background:none;border:none;color:#cfd6e4;text-decoration:underline;
 class App:
     """State shared by all request handlers of one server run."""
 
-    def __init__(self, store: ApprovalStore, users: UserStore, pdf_roots: list[Path], tls: bool = False):
+    def __init__(self, store: ApprovalStore, users: UserStore, pdf_roots: list[Path], tls: bool = False,
+                 phones: dict[str, str] | None = None):
         self.store, self.users = store, users
+        self.phones = phones or {}  # vendor_id -> phone number ON FILE (vendor master), for call-backs
         self.pdf_roots = [p.resolve() for p in pdf_roots]
         self.login_csrf = secrets.token_urlsafe(24)  # the sign-in form, before there is a session
         self.tls = tls
@@ -319,9 +321,12 @@ def make_handler(app: App):
             note_ph = ("Required: why are you overriding the flags?" if kind == "hold" else "Note (optional)")
             req = " required" if kind == "hold" else ""  # browser hint; enforced server-side in store.decide
             sender = f' &middot; from {escape(it.sender)}' if it.sender else ""
+            phone = app.phones.get(it.vendor_id or "")
+            dial = (f' <b>{escape(phone)}</b>' if phone else
+                    ' <b class="block">(no number on file: add one to the vendor master first)</b>')
             callback = ('<label class="callback"><input type="checkbox" name="verified_callback"> '
-                        'Verified by call-back to the vendor at the phone number <b>on file</b> (not one on the '
-                        'invoice or email)</label>') if app.store.needs_callback(it) else ""
+                        f'Verified by call-back to the vendor at the phone number <b>on file</b>{dial} (never one '
+                        'on the invoice or email)</label>') if app.store.needs_callback(it) else ""
             two = ""
             if app.store.needs_two(it):
                 two = (f'<p class="warn">First approval by {escape(it.first_by)} ({escape(it.first_at or "")}): '
@@ -379,21 +384,28 @@ def main(argv=None):
     p.add_argument("--tls-key", type=Path)
     p.add_argument("--qbo", choices=["fake", "sandbox"], default="fake",
                    help="sandbox: approving creates the Bill / Vendor Credit in the Intuit sandbox (never pays)")
-    p.add_argument("--vendors", type=Path, default=ROOT / "testset" / "data" / "vendors.csv",
-                   help="vendor master CSV used to map vendor ids to QuickBooks vendors (with --qbo sandbox)")
+    p.add_argument("--vendors", type=Path, default=None,
+                   help="vendor master CSV (phone numbers for call-backs; QuickBooks vendor names). Default: the "
+                        "client's private folder, else testset/data/vendors.csv")
     p.add_argument("--pdf-root", type=Path, action="append", default=[],
                    help="extra folder PDFs may be served from (default: data dir and test set)")
     args = p.parse_args(argv)
+    import csv
+    from .config import client_data_dir
+    if args.vendors is None:
+        private = client_data_dir(args.tenant) / "vendors.csv"
+        args.vendors = private if private.exists() else ROOT / "testset" / "data" / "vendors.csv"
+    with args.vendors.open() as f:
+        vrows = [r for r in csv.DictReader(f) if r.get("tenant_id", args.tenant) == args.tenant]
+    phones = {r["vendor_id"]: (r.get("phone") or "").strip() for r in vrows if (r.get("phone") or "").strip()}
     qbo = None
     if args.qbo == "sandbox":
-        import csv
         from .qbo_auth import Settings, TokenStore, load_dotenv
         from .qbo_client import QBOClient, RealQuickBooks, TenantQBOConfig
         load_dotenv()
         settings = Settings.from_env(force_env="sandbox")
         client = QBOClient(settings, TokenStore(args.tenant, settings.token_dir))
-        with args.vendors.open() as f:
-            names = {r["vendor_id"]: r["name"] for r in csv.DictReader(f) if r["tenant_id"] == args.tenant}
+        names = {r["vendor_id"]: r["name"] for r in vrows}
         qbo = RealQuickBooks(client, TenantQBOConfig.load(args.tenant, settings.token_dir), names)
     from .rules import Policy
     store = ApprovalStore(check_tenant(args.tenant), qbo=qbo,
@@ -402,7 +414,7 @@ def main(argv=None):
     if not users.users():
         raise SystemExit(f"No approver accounts for {args.tenant}. Add one first:\n"
                          f"  .venv/bin/python -m ap.auth --tenant {args.tenant} add-user <name> --role approver")
-    app = App(store, users, [data_dir(), ROOT / "testset" / "data" / "invoices", *args.pdf_root])
+    app = App(store, users, [data_dir(), ROOT / "testset" / "data" / "invoices", *args.pdf_root], phones=phones)
     srv = make_server(app, args.port, args.host, args.public_host, args.tls_cert, args.tls_key)
     port = srv.server_address[1]
     scheme = "https" if app.tls else "http"
