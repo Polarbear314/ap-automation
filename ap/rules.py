@@ -18,7 +18,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from .models import Extracted, Flag, LineItem, dec
-from .po import po_lines
+from .po import po_lines, surcharge_terms
 from .tenant import Bill, TenantData, _domain, _skeleton, unicode_tricks
 
 MAD_SCALE = Decimal("1.4826")  # MAD x 1.4826 estimates the standard deviation for normal data
@@ -261,6 +261,9 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy, rece
             qty = _qty_over_po(ex, po, td)
             if qty:
                 flag("QTY_EXCEEDS_PO", qty)
+            sur = _surcharge_not_agreed(ex, po)
+            if sur:
+                flag("SURCHARGE_NOT_AGREED", sur)
             if ex.total is not None:
                 amount = Decimal(po["amount"])
                 limit = amount * (1 + policy.po_tolerance)
@@ -512,7 +515,11 @@ def contract_prices(po: dict) -> list[dict]:
 
 def _po_item_matches(po_desc: str, line_desc: str) -> bool:
     want = set(_desc_key(po_desc).split())
-    return bool(want) and want <= set(_desc_key(line_desc).split())
+    if not want or not want <= set(_desc_key(line_desc).split()):
+        return False
+    # numbers that name the product ("3000 PSI mix" vs "4000 PSI mix") must match too
+    nums = set(re.findall(r"(?<![\d.,])\d{2,}(?![\d.,])", po_desc))
+    return nums <= set(re.findall(r"(?<![\d.,])\d{2,}(?![\d.,])", line_desc))
 
 
 def _contract_prices(ex: Extracted, vendor_id: str, td, d0: date, p: Policy) -> list[str]:
@@ -561,6 +568,35 @@ def _qty_over_po(ex: Extracted, po: dict, td) -> str | None:
             extra = f" ({before} already billed)" if before else ""
             return (f"'{pl['description']}': {now} billed{extra}, but PO {po['po_number']} orders only "
                     f"{pl['qty']:g}.")
+    return None
+
+
+_SURCHARGE_LINE = re.compile(r"\b(surcharges?|fees?|recovery|adjustment)\b", re.I)
+
+
+def _surcharge_not_agreed(ex: Extracted, po: dict) -> str | None:
+    """A surcharge/fee line that the PO excludes ("No fuel, energy or environmental surcharges") or that is above
+    a cap the PO states ("fuel surcharge capped at 2%")."""
+    terms = surcharge_terms(po)
+    if not terms["excluded"] and not terms["caps"]:
+        return None
+    base = sum((li.amount for li in ex.line_items if li.amount and not _SURCHARGE_LINE.search(li.description or "")),
+               Decimal(0))
+    for li in ex.line_items:
+        d = (li.description or "").casefold()
+        if not li.amount or li.amount <= 0 or not _SURCHARGE_LINE.search(d):
+            continue
+        words = set(re.findall(r"[a-z]+", d))
+        hit = words & terms["excluded"]
+        if hit:
+            return (f"'{li.description}' {li.amount}: PO {po['po_number']} excludes "
+                    f"{', '.join(sorted(hit))} surcharges.")
+        for what, cap, pct in terms["caps"]:
+            if set(what.split()) & words:
+                limit = (base * cap / 100) if pct else cap
+                if li.amount > limit + Decimal("0.01"):
+                    return (f"'{li.description}' {li.amount} is above the cap on PO {po['po_number']} "
+                            f"({cap}{'%' if pct else ''}).")
     return None
 
 

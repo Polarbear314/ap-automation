@@ -61,3 +61,36 @@ def test_line_not_printed_as_read_is_not_flagged():
     # quantity/price/amount not found together on one printed line (e.g. an OCR misread): no line-math claim
     ex = inv([LineItem("Docking station", D(1), D("189.00"), D("756.00"))], "756.00")
     assert "TOTALS_MISMATCH" not in codes(ex, "Docking station 4 189.00 756.00\n")
+
+
+# ---------------------------------------------------------------- contract terms written on the PO
+CONCRETE_PO = {"po_number": "P-1", "vendor_id": "V1", "amount": "50000.00", "issued_date": "2026-09-01",
+               "status": "open",
+               "description": "Footings. Contract pricing firm through 12/31/2026: 3000 PSI mix 168.00/cu yd; "
+                              "4000 PSI mix 176.50/cu yd; pump truck 185.00/hr; short-load fee 65.00 per load "
+                              "under 4 cu yd. No fuel, energy or environmental surcharges."}
+
+
+def test_contract_price_list_on_po_with_end_date():
+    from ap.po import po_lines
+    lines = po_lines(CONCRETE_PO)
+    assert [l["unit_price"] for l in lines] == [D("168.00"), D("176.50"), D("185.00"), D("65.00")]
+    assert str(lines[0]["until"]) == "2026-12-31"
+    over = inv([LineItem("3000 PSI mix, 3/4 in stone", D("20"), D("174.00"), D("3480.00"))], "3480.00",
+               po_number="P-1")
+    assert "PRICE_CREEP" in codes(over, t=td(pos={"P-1": CONCRETE_PO}))
+
+
+def test_numbers_in_a_product_name_keep_contract_items_apart():
+    ok = inv([LineItem("4000 PSI mix, 3/4 in stone", D("20"), D("176.50"), D("3530.00"))], "3530.00",
+             po_number="P-1")
+    assert "PRICE_CREEP" not in codes(ok, t=td(pos={"P-1": CONCRETE_PO}))
+
+
+def test_surcharge_the_po_excludes():
+    lines = [LineItem("4000 PSI mix", D("10"), D("176.50"), D("1765.00")),
+             LineItem("Fuel / energy recovery surcharge", D("2"), D("11.75"), D("23.50"))]
+    assert "SURCHARGE_NOT_AGREED" in codes(inv(lines, "1788.50", po_number="P-1"), t=td(pos={"P-1": CONCRETE_PO}))
+    lines[1] = LineItem("Short-load fee (under 4 cu yd)", D("1"), D("65.00"), D("65.00"))
+    assert "SURCHARGE_NOT_AGREED" not in codes(inv(lines, "1830.00", po_number="P-1"),
+                                               t=td(pos={"P-1": CONCRETE_PO}))
