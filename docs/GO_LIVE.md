@@ -18,6 +18,8 @@ when someone approves it on the approval page. If QuickBooks errors, the item st
 - Changed bank or remit details (`BANK_DETAILS_CHANGED`, `BANK_CHANGE_VIA_NOTE`,
   `REMIT_ADDRESS_CHANGED`) need a ticked call-back confirmation: the vendor was called at the phone
   number on file, never one printed on the invoice or in the email.
+- Each approver signs in with their own account (password + authenticator code), so the two approvers
+  below are two real people.
 - Two different approvers are needed for totals above the tenant's `approval_limit`, and for
   overriding a fraud hold (bank, lookalike vendor or domain, duplicates, split invoice, injected text).
 - An invoice number already approved for the same vendor is refused, even with different punctuation.
@@ -30,10 +32,11 @@ on file.
 
 ## Before the first real invoice
 
-1. **Real sign-in for approvers.** The approval page records the name passed with `--user` and is
-   reachable only on 127.0.0.1 with a token. Two-person approval is only as strong as the identities
-   behind it. Put the page behind the firm's SSO, or give each approver their own account and token,
-   before relying on the two-person rule.
+1. **Approver accounts.** *Done in code* (`ap/auth.py`): one account per person with password and
+   authenticator code, lockout, session timeouts and an audit log (`python -m ap.auth --tenant <id> audit`).
+   Still to do per client: create an account for each approver (never shared), give each their
+   authenticator secret privately, disable accounts when people leave, and if approvers work from other
+   machines run the page on an office server with a TLS certificate (`--host/--tls-cert/--tls-key/--public-host`).
 2. **Vendor master from the client.** Use real bank accounts, remit addresses, email domains,
    `requires_po` settings and phone numbers for call-backs, verified independently of any invoice.
 3. **Tenant policy.** Run `scripts/calibrate_policy.py` on the client's paid-bill history. Then set

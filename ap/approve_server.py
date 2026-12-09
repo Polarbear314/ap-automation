@@ -1,13 +1,18 @@
 """Local approval page for the queue.
 
+    .venv/bin/python -m ap.auth --tenant cobalt-ridge add-user dana        # once per approver (see ap/auth.py)
     .venv/bin/python -m ap.approve_server --tenant cobalt-ridge          # http://127.0.0.1:8787
+    # on an office server, reachable by other machines (TLS required):
+    .venv/bin/python -m ap.approve_server --tenant cobalt-ridge --host 0.0.0.0 --public-host ap.office.lan:8443 \
+        --port 8443 --tls-cert cert.pem --tls-key key.pem
 
 Security:
-  * binds to 127.0.0.1 only, and rejects requests whose Host header is not 127.0.0.1/localhost
-    (blocks DNS-rebinding);
-  * a random login token is printed at startup; open the printed URL once and it is swapped for an
-    HttpOnly, SameSite=Strict cookie. Every request needs the cookie (or ?token=);
-  * POSTs need a CSRF token tied to this server run, plus a same-origin Origin header when present;
+  * every approver signs in with their own account: password + authenticator code (ap/auth.py), with lockout;
+    the name recorded on each decision is the signed-in account, so the two-person rule is two real people;
+  * sessions are server-side (HttpOnly, SameSite=Strict cookie; Secure under TLS), 30 min idle, 12 h maximum;
+  * binds to 127.0.0.1 by default; any other address needs TLS and an explicit --public-host. Requests whose
+    Host header isn't an allowed host are refused (blocks DNS-rebinding);
+  * POSTs need the session's CSRF token, plus a same-origin Origin header when present; viewers can't decide;
   * every value shown is passed through html.escape (invoice text is untrusted); a strict
     Content-Security-Policy forbids scripts entirely;
   * PDFs are served only by item id, from the path recorded in the store, and only if that path is
@@ -19,9 +24,10 @@ Approving NEVER pays anyone. It marks the draft approved in the store and the Qu
 from __future__ import annotations
 
 import argparse
-import getpass
 import hmac
+import ipaddress
 import secrets
+import ssl
 import sys
 from html import escape
 from http.cookies import SimpleCookie
@@ -30,9 +36,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .approvals import ApprovalStore, DecisionError, Item
+from .auth import AuthError, Session, UserStore
 from .config import ROOT, check_tenant, data_dir
 
-COOKIE = "ap_token"
+COOKIE = "ap_session"
 MAX_BODY = 16 * 1024
 
 CSS = """
@@ -63,24 +70,33 @@ button.approve{background:#2e7d4f;color:#fff}button.reject{background:#fff;color
 table{width:100%;border-collapse:collapse;font-size:13px}
 td,th{padding:5px 6px;border-bottom:1px solid #eceff3;text-align:left}
 a{color:#1d4ed8}
+form.inline{display:inline;margin-left:8px}
+button.link{background:none;border:none;color:#cfd6e4;text-decoration:underline;padding:0;font-weight:400}
+.login{max-width:380px;margin:40px auto}
+.login label{display:block;margin:10px 0;font-size:13px;color:#475467}
+.login input{display:block;width:100%;padding:7px 9px;margin-top:4px;border:1px solid #c9ced8;border-radius:6px}
 """
 
 
 class App:
     """State shared by all request handlers of one server run."""
 
-    def __init__(self, store: ApprovalStore, user: str, pdf_roots: list[Path], token: str | None = None):
-        self.store, self.user = store, user
+    def __init__(self, store: ApprovalStore, users: UserStore, pdf_roots: list[Path], tls: bool = False):
+        self.store, self.users = store, users
         self.pdf_roots = [p.resolve() for p in pdf_roots]
-        self.token = token or secrets.token_urlsafe(24)
-        self.csrf = secrets.token_urlsafe(24)
+        self.login_csrf = secrets.token_urlsafe(24)  # the sign-in form, before there is a session
+        self.tls = tls
         self.allowed_hosts: set[str] = set()
 
-    def token_ok(self, value: str | None) -> bool:
-        return bool(value) and hmac.compare_digest(value.encode(), self.token.encode())
+    @staticmethod
+    def same(a: str | None, b: str | None) -> bool:
+        return bool(a) and bool(b) and hmac.compare_digest(a.encode(), b.encode())
 
-    def csrf_ok(self, value: str | None) -> bool:
-        return bool(value) and hmac.compare_digest(value.encode(), self.csrf.encode())
+    def cookie(self, sid: str, max_age: int | None = None) -> str:
+        c = f"{COOKIE}={sid}; HttpOnly; SameSite=Strict; Path=/"
+        if max_age is not None:
+            c += f"; Max-Age={max_age}"
+        return c + ("; Secure" if self.tls else "")
 
     def pdf_file(self, item: Item) -> Path | None:
         if not item.pdf_path:
@@ -124,7 +140,8 @@ def make_handler(app: App):
                 self.wfile.write(body)
 
         def _error(self, code: int, msg: str):
-            self._send(code, self._page("Error", f'<div class="msg err">{escape(msg)}</div>').encode())
+            self._send(code, self._page("Error", f'<div class="msg err">{escape(msg)}</div>'
+                                                 f'<p><a href="/">Back</a></p>').encode())
 
         def _redirect(self, to: str, headers=None):
             self._send(303, b"", "text/plain", {"Location": to, **(headers or {})})
@@ -132,22 +149,44 @@ def make_handler(app: App):
         def _host_ok(self) -> bool:
             return (self.headers.get("Host") or "").lower() in app.allowed_hosts
 
-        def _authed(self, query: dict) -> bool:
+        def _sid(self) -> str | None:
             c = SimpleCookie()
             try:
                 c.load(self.headers.get("Cookie") or "")
             except Exception:
-                return False
+                return None
             cookie = c.get(COOKIE)
-            return app.token_ok(cookie.value if cookie else None) or app.token_ok((query.get("token") or [None])[0])
+            return cookie.value if cookie else None
 
-        def _page(self, title: str, body: str) -> str:
+        def _session(self) -> Session | None:
+            return app.users.session(self._sid())
+
+        def _page(self, title: str, body: str, who: Session | None = None) -> str:
+            if who:
+                right = (f'signed in as {escape(who.name)} ({escape(who.role)}) &middot; approving never pays anyone '
+                         f'<form class="inline" method="post" action="/logout">'
+                         f'<input type="hidden" name="csrf" value="{escape(who.csrf)}">'
+                         f'<button class="link">Sign out</button></form>')
+            else:
+                right = "approving never pays anyone"
             return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
                     f'<meta name="viewport" content="width=device-width,initial-scale=1">'
                     f'<title>{escape(title)}</title><style nonce="{self._nonce}">{CSS}</style></head>'
                     f'<body><header><h1>AP approvals &middot; {escape(app.store.tenant)}</h1>'
-                    f'<span class="muted">signed in as {escape(app.user)} &middot; approving never pays anyone'
-                    f'</span></header><main>{body}</main></body></html>')
+                    f'<span class="muted">{right}</span></header><main>{body}</main></body></html>')
+
+        def _login_page(self, msg: str = "", code: int = 200):
+            err = f'<div class="msg err">{escape(msg)}</div>' if msg else ""
+            body = (f'{err}<div class="card login"><h3>Sign in</h3>'
+                    f'<form method="post" action="/login">'
+                    f'<input type="hidden" name="csrf" value="{escape(app.login_csrf)}">'
+                    f'<label>User name<input type="text" name="name" autocomplete="username" required></label>'
+                    f'<label>Password<input type="password" name="password" autocomplete="current-password" '
+                    f'required></label>'
+                    f'<label>Authenticator code<input type="text" name="code" inputmode="numeric" '
+                    f'autocomplete="one-time-code" pattern="[0-9 ]{{6,7}}" required></label>'
+                    f'<button class="approve">Sign in</button></form></div>')
+            return self._send(code, self._page("Sign in", body).encode())
 
         # ------------------------------------------------------------ routes
         def do_HEAD(self):
@@ -159,12 +198,14 @@ def make_handler(app: App):
                 return self._error(421, "Unexpected Host header.")
             u = urlsplit(self.path)
             q = parse_qs(u.query)
-            if not self._authed(q):
-                return self._error(401, "Not signed in. Open the URL with the token printed in the terminal.")
-            if "token" in q:  # swap the token in the URL for a cookie, then drop it from the address bar
-                rest = {k: v for k, v in q.items() if k != "token"}
-                loc = u.path + ("?" + urlencode(rest, doseq=True) if rest else "")
-                return self._redirect(loc, {"Set-Cookie": f"{COOKIE}={app.token}; HttpOnly; SameSite=Strict; Path=/"})
+            if u.path == "/login":
+                return self._login_page()
+            who = self._session()
+            if who is None:
+                if u.path == "/":
+                    return self._redirect("/login")
+                return self._error(401, "Not signed in.")
+            self._who = who
             if u.path == "/":
                 return self._send(200, self._index(q).encode())
             if u.path.startswith("/pdf/"):
@@ -176,8 +217,6 @@ def make_handler(app: App):
             if not self._host_ok():
                 return self._error(421, "Unexpected Host header.")
             u = urlsplit(self.path)
-            if not self._authed({}):
-                return self._error(401, "Not signed in.")
             origin = self.headers.get("Origin")
             if origin and urlsplit(origin).netloc.lower() not in app.allowed_hosts:
                 return self._error(403, "Cross-origin request refused.")
@@ -189,10 +228,27 @@ def make_handler(app: App):
                 return self._error(413, "Request too large.")
             form = parse_qs(self.rfile.read(n).decode("utf-8", "replace"), keep_blank_values=True)
             f = {k: v[0] for k, v in form.items()}
-            if not app.csrf_ok(f.get("csrf")):
+            if u.path == "/login":
+                if not app.same(f.get("csrf"), app.login_csrf):
+                    return self._error(403, "Missing or invalid CSRF token. Reload the page and try again.")
+                try:
+                    sid = app.users.login(f.get("name", ""), f.get("password", ""), f.get("code", ""))
+                except AuthError as e:
+                    return self._login_page(str(e), 401)
+                return self._redirect("/", {"Set-Cookie": app.cookie(sid)})
+            who = self._session()
+            if who is None:
+                return self._error(401, "Not signed in.")
+            self._who = who
+            if not app.same(f.get("csrf"), who.csrf):
                 return self._error(403, "Missing or invalid CSRF token. Reload the page and try again.")
+            if u.path == "/logout":
+                app.users.logout(self._sid())
+                return self._redirect("/login", {"Set-Cookie": app.cookie("", 0)})
             if u.path != "/decide":
                 return self._error(404, "Not found.")
+            if not who.can_decide:
+                return self._error(403, "Your account can view the queue but not approve or reject.")
             decision = {"approve": "approved", "reject": "rejected"}.get(f.get("decision", ""))
             try:
                 item_id = int(f.get("id", ""))
@@ -201,7 +257,7 @@ def make_handler(app: App):
             if decision is None:
                 return self._error(400, "Unknown decision.")
             try:
-                item = app.store.decide(item_id, decision, app.user, f.get("note", ""),
+                item = app.store.decide(item_id, decision, who.name, f.get("note", ""),
                                         verified_callback=f.get("verified_callback") == "on")
             except DecisionError as e:
                 return self._redirect("/?" + urlencode({"err": str(e), "id": item_id}))
@@ -248,7 +304,7 @@ def make_handler(app: App):
                 parts.append('<h3>Recent decisions</h3><div class="card"><table><tr><th>#</th><th>Vendor</th>'
                              '<th>Invoice</th><th>Decision</th><th>By</th><th>When (UTC)</th><th>Note</th></tr>'
                              f'{rows}</table></div>')
-            return self._page("AP approvals", "".join(parts))
+            return self._page("AP approvals", "".join(parts), self._who)
 
         def _card(self, it: Item) -> str:
             kind = "hold" if it.action == "hold" else "draft"
@@ -282,7 +338,7 @@ def make_handler(app: App):
                 f'{" &middot; QBO " + escape(it.qbo_ref) if it.qbo_ref else ""}{sender}</div>'
                 f'{flags_html}{two}'
                 f'<form class="decide" method="post" action="/decide">'
-                f'<input type="hidden" name="csrf" value="{escape(app.csrf)}">'
+                f'<input type="hidden" name="csrf" value="{escape(self._who.csrf)}">'
                 f'<input type="hidden" name="id" value="{it.id}">'
                 f'<input type="text" name="note" maxlength="2000" placeholder="{note_ph}" aria-label="note"{req}>'
                 f'{callback}'
@@ -293,10 +349,23 @@ def make_handler(app: App):
     return Handler
 
 
-def make_server(app: App, port: int = 8787) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+def make_server(app: App, port: int = 8787, host: str = "127.0.0.1", public_host: str | None = None,
+                tls_cert: Path | None = None, tls_key: Path | None = None) -> ThreadingHTTPServer:
+    loopback = host in ("localhost",) or ipaddress.ip_address(host).is_loopback
+    if not loopback and not (tls_cert and tls_key and public_host):
+        raise SystemExit("Serving beyond this machine needs --tls-cert, --tls-key and --public-host "
+                         "(passwords and session cookies must never cross the network unencrypted).")
+    srv = ThreadingHTTPServer((host, port), make_handler(app))
+    if tls_cert and tls_key:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(str(tls_cert), str(tls_key))
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        app.tls = True
     real = srv.server_address[1]
-    app.allowed_hosts = {f"127.0.0.1:{real}", f"localhost:{real}"}
+    app.allowed_hosts = {f"127.0.0.1:{real}", f"localhost:{real}"} if loopback else set()
+    if public_host:
+        app.allowed_hosts.add(public_host.lower())
     return srv
 
 
@@ -304,7 +373,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Local approval page for the AP queue.")
     p.add_argument("--tenant", required=True)
     p.add_argument("--port", type=int, default=8787)
-    p.add_argument("--user", default=getpass.getuser(), help="name recorded as decided_by")
+    p.add_argument("--host", default="127.0.0.1", help="address to listen on; non-loopback needs TLS")
+    p.add_argument("--public-host", help="host:port approvers type in the browser (required off this machine)")
+    p.add_argument("--tls-cert", type=Path)
+    p.add_argument("--tls-key", type=Path)
     p.add_argument("--qbo", choices=["fake", "sandbox"], default="fake",
                    help="sandbox: approving creates the Bill / Vendor Credit in the Intuit sandbox (never pays)")
     p.add_argument("--vendors", type=Path, default=ROOT / "testset" / "data" / "vendors.csv",
@@ -326,12 +398,18 @@ def main(argv=None):
     from .rules import Policy
     store = ApprovalStore(check_tenant(args.tenant), qbo=qbo,
                           approval_limit=Policy.for_tenant(args.tenant, ROOT).approval_limit)
-    app = App(store, args.user, [data_dir(), ROOT / "testset" / "data" / "invoices", *args.pdf_root])
-    srv = make_server(app, args.port)
+    users = UserStore(args.tenant)
+    if not users.users():
+        raise SystemExit(f"No approver accounts for {args.tenant}. Add one first:\n"
+                         f"  .venv/bin/python -m ap.auth --tenant {args.tenant} add-user <name> --role approver")
+    app = App(store, users, [data_dir(), ROOT / "testset" / "data" / "invoices", *args.pdf_root])
+    srv = make_server(app, args.port, args.host, args.public_host, args.tls_cert, args.tls_key)
     port = srv.server_address[1]
+    scheme = "https" if app.tls else "http"
+    where = args.public_host or f"127.0.0.1:{port}"
     print(f"Approval queue for {args.tenant}: {store.path}")
-    print(f"Open this URL (the token is your login for this run; don't share it):\n"
-          f"  http://127.0.0.1:{port}/?token={app.token}\nCtrl-C to stop.", flush=True)
+    print(f"Sign in at {scheme}://{where}/  (accounts: python -m ap.auth --tenant {args.tenant} list)\n"
+          f"Ctrl-C to stop.", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

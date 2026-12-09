@@ -122,8 +122,11 @@ Security notes:
   (`--max-mb`); filenames are reduced to a safe slug and the save path is checked to stay inside the inbox.
 - The sender address is recorded. If its domain differs from the matched vendor's email domain in the
   vendor master, a non-blocking `SENDER_DOMAIN_MISMATCH` warning is added.
-- The approval page binds to 127.0.0.1 only and checks the Host header. A random login token is printed at
-  startup and swapped for an HttpOnly, SameSite=Strict cookie. POSTs need a per-run CSRF token. All values are
+- The approval page needs a personal account per approver (`python -m ap.auth --tenant <id> add-user <name>`):
+  password (scrypt, 12+ characters) plus an authenticator-app code, lockout after 5 failures, server-side
+  sessions (30 min idle, 12 h max). Each decision records the signed-in account, so two-person approval means
+  two people. It binds to 127.0.0.1 and checks the Host header; serving other machines needs `--tls-cert`,
+  `--tls-key` and `--public-host`. POSTs need the session's CSRF token. Viewer accounts can't decide. All values are
   HTML-escaped and a strict Content-Security-Policy blocks scripts. PDFs are served only by item id, from the
   stored path, inside the data folder or the test set (`--pdf-root` adds a folder).
 - Tests use a fake IMAP server and never touch the network. **The live inbox test is run by the user**:

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from ap.approvals import ApprovalStore, DecisionError  # noqa: E402
 from ap.approve_server import App, make_server  # noqa: E402
+from ap.auth import UserStore, totp_now  # noqa: E402
 from ap.models import Extracted, Flag, Result  # noqa: E402
 
 TENANT = "cobalt-ridge"
@@ -51,20 +52,41 @@ def server(store, tmp_path):
                                  flags=[Flag("BANK_DETAILS_CHANGED", f"Account changed {XSS}")]), qbo_ledger=str(ledger)),
         "outside": store.add(result("o1", "draft_bill", pdf=secret)),
     }
-    app = App(store, "tester", [tmp_path / "data"])
+    users = UserStore(TENANT, tmp_path / "auth.sqlite")
+    secrets_ = {n: users.add_user(n, PASSWORD, role) for n, role in
+                (("tester", "approver"), ("second", "approver"), ("viewer1", "viewer"))}
+    app = App(store, users, [tmp_path / "data"])
     srv = make_server(app, port=0)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
-    yield {"app": app, "port": srv.server_address[1], "ids": ids, "ledger": ledger, "store": store}
+    s = {"app": app, "port": srv.server_address[1], "ids": ids, "ledger": ledger, "store": store,
+         "users": users, "totp": secrets_}
+    s["sid"], s["csrf"] = login(s, "tester")
+    yield s
     srv.shutdown()
     srv.server_close()
 
 
-def req(s, method, path, body=None, cookie=True, headers=None):
+PASSWORD = "correct horse battery 42"
+
+
+def login(s, name, password=PASSWORD, code=None):
+    """Sign in through the page; returns (session id, the session's CSRF token)."""
+    # each sign-in needs a fresh authenticator code (codes can't be reused): move the user's clock step back
+    with s["users"]._db() as db:
+        db.execute("UPDATE users SET totp_last=0 WHERE name=?", (name,))
+    r, _ = req(s, "POST", "/login", {"name": name, "password": password, "csrf": s["app"].login_csrf,
+                                      "code": code or totp_now(s["totp"][name])}, cookie=False)
+    assert r.status == 303, r.status
+    sid = re.search(r"ap_session=([^;]+)", r.getheader("Set-Cookie")).group(1)
+    return sid, s["users"].session(sid).csrf
+
+
+def req(s, method, path, body=None, cookie=True, headers=None, sid=None):
     c = http.client.HTTPConnection("127.0.0.1", s["port"], timeout=5)
     h = {"Host": f"127.0.0.1:{s['port']}", **(headers or {})}
     if cookie:
-        h["Cookie"] = f"ap_token={s['app'].token}"
+        h["Cookie"] = f"ap_session={sid or s['sid']}"
     if body is not None:
         body = urlencode(body)
         h["Content-Type"] = "application/x-www-form-urlencoded"
@@ -75,11 +97,11 @@ def req(s, method, path, body=None, cookie=True, headers=None):
     return r, data
 
 
-def decide(s, item_id, decision, note="", csrf=True, **extra):
+def decide(s, item_id, decision, note="", csrf=True, sid=None, token=None, **extra):
     form = {"id": item_id, "decision": decision, "note": note, **extra}
     if csrf:
-        form["csrf"] = s["app"].csrf
-    return req(s, "POST", "/decide", form)
+        form["csrf"] = token or s["csrf"]
+    return req(s, "POST", "/decide", form, sid=sid)
 
 
 # ---------------------------------------------------------------------------- store
@@ -104,19 +126,66 @@ def test_store_hold_needs_note_and_no_double_decision(store):
 
 
 # ---------------------------------------------------------------------------- server
-def test_token_required(server):
+def test_sign_in_required(server):
     r, _ = req(server, "GET", "/", cookie=False)
-    assert r.status == 401
-    r, _ = req(server, "GET", "/?token=wrong", cookie=False)
-    assert r.status == 401
-    r, _ = req(server, "GET", f"/?token={server['app'].token}", cookie=False)
-    assert r.status == 303 and r.getheader("Location") == "/"
-    sc = r.getheader("Set-Cookie")
-    assert "HttpOnly" in sc and "SameSite=Strict" in sc
+    assert r.status == 303 and r.getheader("Location") == "/login"
+    r, _ = req(server, "GET", "/", sid="forged-session")
+    assert r.status == 303
+    r, body = req(server, "GET", "/login", cookie=False)
+    assert r.status == 200 and 'type="password"' in body.decode()
     r, _ = req(server, "GET", "/")
-    assert r.status == 200
-    r, _ = req(server, "POST", "/decide", {"id": 1, "decision": "approve", "csrf": server["app"].csrf}, cookie=False)
+    assert r.status == 200 and "signed in as tester" in _.decode()
+    r, _ = req(server, "POST", "/decide", {"id": 1, "decision": "approve", "csrf": server["csrf"]}, cookie=False)
     assert r.status == 401
+    r, _ = req(server, "GET", f"/pdf/{server['ids']['draft']}", cookie=False)
+    assert r.status == 401
+
+
+def test_session_cookie_flags_and_logout(server):
+    r, _ = req(server, "POST", "/login", {"name": "second", "password": PASSWORD, "csrf": server["app"].login_csrf,
+                                           "code": totp_now(server["totp"]["second"])}, cookie=False)
+    sc = r.getheader("Set-Cookie")
+    assert "HttpOnly" in sc and "SameSite=Strict" in sc and "Secure" not in sc  # plain http on loopback only
+    sid = re.search(r"ap_session=([^;]+)", sc).group(1)
+    csrf = server["users"].session(sid).csrf
+    r, _ = req(server, "POST", "/logout", {"csrf": csrf}, sid=sid)
+    assert r.status == 303
+    r, _ = req(server, "GET", "/", sid=sid)
+    assert r.status == 303 and r.getheader("Location") == "/login"
+
+
+def test_wrong_password_or_code_fails_and_locks(server):
+    good = totp_now(server["totp"]["second"])
+    for pw, code in (("wrong password 123", good), (PASSWORD, "000000")):
+        r, body = req(server, "POST", "/login", {"name": "second", "password": pw, "code": code,
+                                                  "csrf": server["app"].login_csrf}, cookie=False)
+        assert r.status == 401 and "Sign-in failed" in body.decode() and not r.getheader("Set-Cookie")
+    for _ in range(3):
+        req(server, "POST", "/login", {"name": "second", "password": "nope nope nope", "code": good,
+                                        "csrf": server["app"].login_csrf}, cookie=False)
+    r, body = req(server, "POST", "/login", {"name": "second", "password": PASSWORD, "code": good,
+                                              "csrf": server["app"].login_csrf}, cookie=False)
+    assert r.status == 401 and "locked" in body.decode()  # even the right password, until unlocked
+    server["users"].unlock("second")
+    login(server, "second")
+
+
+def test_login_form_needs_csrf(server):
+    r, _ = req(server, "POST", "/login", {"name": "tester", "password": PASSWORD,
+                                           "code": totp_now(server["totp"]["tester"]), "csrf": "x"}, cookie=False)
+    assert r.status == 403
+
+
+def test_viewer_cannot_decide(server):
+    sid, csrf = login(server, "viewer1")
+    r, _ = decide(server, server["ids"]["draft"], "approve", sid=sid, token=csrf)
+    assert r.status == 403 and server["store"].get(server["ids"]["draft"]).status == "pending"
+
+
+def test_another_sessions_csrf_is_refused(server):
+    sid, _ = login(server, "second")
+    r, _ = decide(server, server["ids"]["draft"], "approve", sid=sid, token=server["csrf"])
+    assert r.status == 403
 
 
 def test_bad_host_header_rejected(server):
@@ -131,7 +200,7 @@ def test_csrf_required(server):
                                            "csrf": "forged"})
     assert r.status == 403
     r, _ = req(server, "POST", "/decide", {"id": server["ids"]["draft"], "decision": "approve",
-                                           "csrf": server["app"].csrf}, headers={"Origin": "http://evil.example"})
+                                           "csrf": server["csrf"]}, headers={"Origin": "http://evil.example"})
     assert r.status == 403
     assert server["store"].get(server["ids"]["draft"]).status == "pending"
 
@@ -159,8 +228,13 @@ def test_hold_approval_requires_note(server):
     assert r.status == 303 and "second" in unquote_plus(r.getheader("Location"))
     item = server["store"].get(hid)
     assert item.status == "pending" and item.first_by
-    item = server["store"].decide(hid, "approved", "second-approver", "Agreed", verified_callback=True)
-    assert item.status == "approved" and "Called the number on file" in item.note
+    # the same person again is refused; a second account can complete it
+    r, _ = decide(server, hid, "approve", note="Me again", verified_callback="on")
+    assert "err=" in r.getheader("Location") and server["store"].get(hid).status == "pending"
+    sid, csrf = login(server, "second")
+    r, _ = decide(server, hid, "approve", note="Agreed", verified_callback="on", sid=sid, token=csrf)
+    item = server["store"].get(hid)
+    assert item.status == "approved" and item.decided_by == "second" and item.first_by == "tester"
 
 
 def test_decision_persisted_and_recorded_in_fake_ledger(server):
@@ -198,6 +272,6 @@ def test_pdf_served_only_from_allowed_store_paths(server):
 def test_form_has_csrf_and_required_note_for_hold(server):
     _, body = req(server, "GET", "/")
     html = body.decode()
-    assert html.count(f'name="csrf" value="{server["app"].csrf}"') == 3
+    assert html.count(f'name="csrf" value="{server["csrf"]}"') == 4  # 3 decision forms + sign out
     hold_card = re.search(r'<div class="card hold">.*?</form>', html, re.S).group(0)
     assert 'name="note"' in hold_card and " required" in hold_card
