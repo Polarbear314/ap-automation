@@ -17,7 +17,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from .models import Extracted, Flag, LineItem
+from .models import Extracted, Flag, LineItem, dec
 from .po import po_lines
 from .tenant import Bill, TenantData, _domain, _skeleton, unicode_tricks
 
@@ -223,6 +223,15 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy, rece
                     (f", discount {ex.discount}" if ex.discount else "")
             flag("TOTALS_MISMATCH", f"Lines sum to {s}, subtotal {sub}, {parts}, "
                                     f"but printed total is {ex.total}.")
+    if ex.doc_type == "invoice":
+        bad = line_math_errors(ex, raw_text, policy.math_tolerance)
+        if bad:
+            why = "Line extension wrong: " + "; ".join(bad) + "."
+            prev = next((f for f in flags if f.code == "TOTALS_MISMATCH"), None)
+            if prev:
+                prev.reason += " " + why
+            else:
+                flag("TOTALS_MISMATCH", why)
 
     if ex.doc_type != "invoice":
         return vendor_id, flags  # credit notes: vendor/bank/math checks only
@@ -338,6 +347,41 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy, rece
 
 
 # ---------------------------------------------------------------- individual checks
+
+_NUM = re.compile(r"(?<![\w.])\(?-?\$?\d[\d,]*(?:\.\d+)?\)?(?![\w])")
+
+
+def _line_numbers(line: str) -> list[Decimal]:
+    out = []
+    for m in _NUM.finditer(line):
+        d = dec(m.group(0))
+        if d is not None:
+            out.append(abs(d))
+    return out
+
+
+def line_math_errors(ex: Extracted, text: str, tol: Decimal) -> list[str]:
+    """Lines where quantity x unit price != amount, beyond rounding. Grounded in the page: the quantity, unit
+    price and amount must all be printed on one text line, and no other number printed on that line may
+    explain the amount (the model can pick the wrong quantity column, e.g. 'delivered' instead of 'billable')."""
+    out = []
+    rows = [_line_numbers(ln) for ln in text.splitlines()]
+    for li in ex.line_items:
+        q, u, a = li.quantity, li.unit_price, li.amount
+        if q is None or u is None or a is None or q <= 0 or u <= 0 or a <= 0:
+            continue
+        slack = max(tol, abs(q) * Decimal("0.0051"))  # a unit price printed to 3 decimals, read as 2
+        if abs(q * u - a) <= slack:
+            continue
+        for nums in rows:
+            if a in nums and u in nums and q in nums:
+                others = list(nums)
+                others.remove(a)
+                if not any(n > 0 and abs(n * u - a) <= max(tol, n * Decimal("0.0051")) for n in others):
+                    calc = (q * u).quantize(Decimal("0.01"))
+                    out.append(f"'{li.description}' {q:g} x {u} = {calc}, but billed {a}")
+                break
+    return out
 
 def robust_stats(values: list[Decimal], scale_floor: Decimal) -> tuple[Decimal, Decimal]:
     """(median, robust scale) where scale = max(1.4826*MAD, scale_floor*|median|)."""
