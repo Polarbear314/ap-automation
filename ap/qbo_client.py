@@ -47,6 +47,7 @@ PAGE_SIZE = 1000          # documented maximum for MAXRESULTS
 DOC_NUMBER_MAX = 21       # Bill.DocNumber / VendorCredit.DocNumber max length
 # The only endpoints this client may call. Payment endpoints (billpayment, payment, purchase, ...) are
 # deliberately absent: the automation must never pay anyone.
+TRANSIENT_FAULTS = {"3001", "3003", "10000"}  # throttle exceeded, service unavailable, internal server error
 ALLOWED = {("GET", "query"), ("POST", "bill"), ("POST", "vendorcredit"), ("POST", "upload")}
 
 
@@ -117,7 +118,16 @@ class QBOClient:
                 refreshed = True
                 self._refresh()
                 continue
-            if (status == 429 or status >= 500) and attempt < self.max_retries:
+            transient = status == 429 or status >= 500
+            if not transient and method == "GET" and status == 200 and b'"Fault"' in (raw or b""):
+                # a temporary Fault inside HTTP 200 (throttle / service unavailable / internal error): reads are
+                # safe to repeat; writes are not retried here, the item stays pending and can be approved again
+                try:
+                    f = _fault_message(json.loads(raw))
+                except ValueError:
+                    f = None
+                transient = bool(f) and f[1] in TRANSIENT_FAULTS
+            if transient and attempt < self.max_retries:
                 retry_after = {k.lower(): v for k, v in (rh or {}).items()}.get("retry-after")
                 delay = float(retry_after) if retry_after and str(retry_after).isdigit() else min(2 ** attempt, 30)
                 attempt += 1
@@ -405,7 +415,7 @@ def load_tenant_from_qbo(tenant_id: str, c: QBOClient, vendor_map: dict[str, str
         m = local.get(vid, {})
         vendors[vid] = Vendor(vid, v["name"], v["email"] or m.get("email", ""), m.get("bank_account", ""),
                               str(m.get("requires_po", "")).strip().lower() in ("true", "yes", "1", "y"),
-                              m.get("address", ""))
+                              m.get("address", ""), m.get("phone", ""))
     pos = {p["po_number"]: {"po_number": p["po_number"], "tenant_id": tenant_id,
                             "vendor_id": ours(p["qbo_vendor_id"]), "amount": p["amount"],
                             "issued_date": p["issued_date"], "status": p["status"],

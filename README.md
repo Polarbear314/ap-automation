@@ -152,6 +152,21 @@ Anything unusual (a note, a changed layout, a credit note, a scan) gets a full L
 Caveat: the rules and test set were built together, so these results show the logic works,
 not how it does on real invoices.
 
+## Rehearsing without an Intuit account: the QuickBooks stand-in
+`ap/qbo_sim.py` serves Intuit's API on 127.0.0.1 (OAuth consent and token rotation, the query language, Bill,
+VendorCredit and attachment upload, Intuit's fault codes such as 6140 duplicate number, and optional throttling,
+outages and short token lifetimes with `--chaos` / `--access-ttl`). The real client code talks to it unchanged:
+```bash
+.venv/bin/python -m ap.qbo_sim seed --tenant ridgeback-builders --vendors testset_blind3/data/vendors.csv
+.venv/bin/python -m ap.qbo_sim serve --chaos 0.1
+.venv/bin/python -m ap.qbo_auth --tenant ridgeback-builders --simulator
+.venv/bin/python -m ap.approve_server --tenant ridgeback-builders --qbo simulator
+.venv/bin/python -m ap.qbo_sim books --tenant ridgeback-builders
+```
+`books` lists what was booked, with attachments, and any call to an endpoint outside the allowlist (a payment
+attempt would show there). The stand-in proves the integration logic, not Intuit's exact behaviour: the
+sandbox run below is still required before the first real client.
+
 ## Connecting QuickBooks (sandbox)
 By default the pipeline uses `FakeQuickBooks` and needs no account. To create real Bills in an Intuit
 **sandbox** company:

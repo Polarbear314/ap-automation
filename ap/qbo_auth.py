@@ -9,7 +9,9 @@ real environment variables win):
     AP_QBO_CLIENT_ID, AP_QBO_CLIENT_SECRET   app keys from developer.intuit.com (Keys & credentials)
     AP_QBO_REDIRECT_URI                      must match a redirect URI registered on the app exactly
                                              (default http://localhost:8765/callback)
-    AP_QBO_ENV                               sandbox | production (default sandbox)
+    AP_QBO_ENV                               sandbox | production | simulator (default sandbox)
+    AP_QBO_SIM_URL                           simulator only: the local stand-in (python -m ap.qbo_sim serve),
+                                             default http://127.0.0.1:8790; must be a loopback address
     AP_QBO_TOKEN_DIR                         where tokens live (default ~/.cache/ap_automation/qbo)
 
 Endpoints were checked against Intuit's docs (Dec 2026):
@@ -55,6 +57,17 @@ API_BASE = {
     "production": "https://quickbooks.api.intuit.com",
 }
 DEFAULT_REDIRECT = "http://localhost:8765/callback"
+SIM_URL = "http://127.0.0.1:8790"
+SIM_CLIENT = ("ap-simulator-client", "ap-simulator-secret")  # the stand-in's fixed, non-secret app keys
+
+
+def sim_url(env: dict | None = None) -> str:
+    """The QuickBooks stand-in's address. Loopback http only, so 'simulator' can never reach a real company."""
+    url = ((os.environ if env is None else env).get("AP_QBO_SIM_URL") or SIM_URL).rstrip("/")
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost"):
+        raise SystemExit(f"AP_QBO_SIM_URL must be http://127.0.0.1:<port>, not {url!r}")
+    return url
 
 # transport(method, url, headers, body) -> (status, response_headers, body_bytes)
 Transport = Callable[[str, str, dict, bytes | None], tuple[int, dict, bytes]]
@@ -97,18 +110,32 @@ class Settings:
     def __repr__(self) -> str:  # keep the secret out of tracebacks and logs
         return f"Settings(client_id=<set>, client_secret=<hidden>, redirect_uri={self.redirect_uri!r}, env={self.env!r})"
 
+    sim: str = SIM_URL  # simulator env only
+
     @property
     def api_base(self) -> str:
-        return API_BASE[self.env]
+        return self.sim if self.env == "simulator" else API_BASE[self.env]
+
+    @property
+    def token_url(self) -> str:
+        return self.sim + "/oauth2/v1/tokens/bearer" if self.env == "simulator" else TOKEN_URL
+
+    @property
+    def authorize_base(self) -> str:
+        return self.sim + "/connect/oauth2" if self.env == "simulator" else AUTHORIZE_URL
 
     @classmethod
     def from_env(cls, env: dict | None = None, force_env: str | None = None) -> "Settings":
         e = os.environ if env is None else env
+        qenv = force_env or e.get("AP_QBO_ENV", "sandbox").strip().lower()
+        if qenv == "simulator":  # the local stand-in: fixed keys, its own token folder, loopback only
+            tdir = Path(e.get("AP_QBO_TOKEN_DIR") or cls.token_dir).expanduser() / "simulator"
+            return cls(SIM_CLIENT[0], SIM_CLIENT[1], e.get("AP_QBO_REDIRECT_URI") or DEFAULT_REDIRECT,
+                       "simulator", tdir, sim_url(e))
         missing = [k for k in ("AP_QBO_CLIENT_ID", "AP_QBO_CLIENT_SECRET") if not e.get(k)]
         if missing:
             raise SystemExit(f"Missing {', '.join(missing)}. Set them in the environment or in the repo's .env "
                              "(see README, 'Connecting QuickBooks').")
-        qenv = force_env or e.get("AP_QBO_ENV", "sandbox").strip().lower()
         if qenv not in API_BASE:
             raise SystemExit(f"AP_QBO_ENV must be sandbox or production, not {qenv!r}")
         tdir = e.get("AP_QBO_TOKEN_DIR")
@@ -156,14 +183,14 @@ def _token_record(resp: dict, realm_id: str, env: str, now: float) -> dict:
 def authorize_url(s: Settings, state: str) -> str:
     q = {"client_id": s.client_id, "response_type": "code", "scope": SCOPE,
          "redirect_uri": s.redirect_uri, "state": state}
-    return AUTHORIZE_URL + "?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
+    return s.authorize_base + "?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
 
 
 def _token_post(s: Settings, form: dict, transport: Transport) -> dict:
     basic = base64.b64encode(f"{s.client_id}:{s.client_secret}".encode()).decode()
     headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded",
                "Authorization": "Basic " + basic}
-    status, _, body = transport("POST", TOKEN_URL, headers, urllib.parse.urlencode(form).encode())
+    status, _, body = transport("POST", s.token_url, headers, urllib.parse.urlencode(form).encode())
     if status != 200:
         try:
             err = json.loads(body).get("error", "unknown_error")
@@ -241,9 +268,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-browser", action="store_true", help="print the URL only; don't open a browser")
     ap.add_argument("--show", action="store_true",
                     help="with existing tokens: list expense accounts and vendors (Id, name) for the mapping file")
+    ap.add_argument("--simulator", action="store_true", help="connect to the local QuickBooks stand-in (ap.qbo_sim)")
     args = ap.parse_args(argv)
     load_dotenv()
-    s = Settings.from_env()
+    s = Settings.from_env(force_env="simulator" if args.simulator else None)
     store = TokenStore(args.tenant, s.token_dir)
 
     if args.show:

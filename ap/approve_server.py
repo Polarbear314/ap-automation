@@ -382,7 +382,7 @@ def main(argv=None):
     p.add_argument("--public-host", help="host:port approvers type in the browser (required off this machine)")
     p.add_argument("--tls-cert", type=Path)
     p.add_argument("--tls-key", type=Path)
-    p.add_argument("--qbo", choices=["fake", "sandbox"], default="fake",
+    p.add_argument("--qbo", choices=["fake", "sandbox", "simulator"], default="fake",
                    help="sandbox: approving creates the Bill / Vendor Credit in the Intuit sandbox (never pays)")
     p.add_argument("--vendors", type=Path, default=None,
                    help="vendor master CSV (phone numbers for call-backs; QuickBooks vendor names). Default: the "
@@ -399,11 +399,11 @@ def main(argv=None):
         vrows = [r for r in csv.DictReader(f) if r.get("tenant_id", args.tenant) == args.tenant]
     phones = {r["vendor_id"]: (r.get("phone") or "").strip() for r in vrows if (r.get("phone") or "").strip()}
     qbo = None
-    if args.qbo == "sandbox":
+    if args.qbo in ("sandbox", "simulator"):
         from .qbo_auth import Settings, TokenStore, load_dotenv
         from .qbo_client import QBOClient, RealQuickBooks, TenantQBOConfig
         load_dotenv()
-        settings = Settings.from_env(force_env="sandbox")
+        settings = Settings.from_env(force_env=args.qbo)
         client = QBOClient(settings, TokenStore(args.tenant, settings.token_dir))
         names = {r["vendor_id"]: r["name"] for r in vrows}
         qbo = RealQuickBooks(client, TenantQBOConfig.load(args.tenant, settings.token_dir), names)

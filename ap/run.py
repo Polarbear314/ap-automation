@@ -42,23 +42,23 @@ def main():
                     help="testset (default) or folder:<path> to process every PDF in a folder, by name")
     ap.add_argument("--queue", action="store_true",
                     help="also add items to the sqlite approval store used by ap.approve_server")
-    ap.add_argument("--qbo", choices=["fake", "sandbox"], default="fake",
+    ap.add_argument("--qbo", choices=["fake", "sandbox", "simulator"], default="fake",
                     help="fake: write quickbooks_fake.jsonl (default). sandbox: create Bills in the Intuit sandbox")
     ap.add_argument("--ref-data", choices=["csv", "qbo"], default="csv",
                     help="where vendors/POs/bill history come from (qbo needs --qbo sandbox)")
     args = ap.parse_args()
-    if args.ref_data == "qbo" and args.qbo != "sandbox":
-        ap.error("--ref-data qbo needs --qbo sandbox")
+    if args.ref_data == "qbo" and args.qbo == "fake":
+        ap.error("--ref-data qbo needs --qbo sandbox or simulator")
 
     out = args.out or DATA_DIR / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     cost = CostLog(out / "cost.jsonl")
     qbo_client = qbo_cfg = None
-    if args.qbo == "sandbox":
+    if args.qbo in ("sandbox", "simulator"):
         from .qbo_auth import Settings, TokenStore, load_dotenv
         from .qbo_client import QBOClient, TenantQBOConfig
         load_dotenv()
-        settings = Settings.from_env(force_env="sandbox")  # this flag never touches a production company
+        settings = Settings.from_env(force_env=args.qbo)  # this flag never touches a production company
         qbo_client = QBOClient(settings, TokenStore(args.tenant, settings.token_dir))
         qbo_cfg = TenantQBOConfig.load(args.tenant, settings.token_dir)
     if args.ref_data == "qbo":
