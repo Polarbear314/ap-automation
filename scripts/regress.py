@@ -25,7 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("AP_DATA_DIR", Path.home() / ".cache" / "ap_automation"))
 BASELINE = ROOT / "tests" / "baseline.json"
 SETS = [("testset", "cobalt-ridge"), ("testset_holdout", "harbor-lane"),
-        ("testset_blind2", "tidewell-clinic"), ("testset_blind3", "ridgeback-builders")]
+        ("testset_blind2", "tidewell-clinic"), ("testset_blind3", "ridgeback-builders"),
+        ("testset_blind4", "fernhollow-property-mgmt")]
 PY = sys.executable
 
 

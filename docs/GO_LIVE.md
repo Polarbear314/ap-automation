@@ -65,6 +65,10 @@ week, compare its decisions with theirs:
 | Clean invoices held | low enough that reviewers read every flag (aim for under 10%) |
 | Field errors on booked bills (amount, vendor, number, date) | under 1%, and none in amount or vendor |
 
+`python -m ap.shadow report --tenant X --team <the team's weekly record>.csv` scores each week against
+these bars and lists every miss (see the README). Before shadow mode, run the dress rehearsal
+(`scripts/rehearse.py`) on a test set in the client's industry.
+
 Every miss becomes a test case: add the document, with its identifying details removed, to a
 regression set, fix the general cause, and re-run all sets.
 

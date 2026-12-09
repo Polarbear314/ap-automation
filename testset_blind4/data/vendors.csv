@@ -1,0 +1,15 @@
+tenant_id,vendor_id,name,address,email,bank_name,bank_account,terms_days,requires_po
+fernhollow-property-mgmt,V401,Keystone Plumbing & Drain Co.,"318 Pipestone Road, Wexley, OH 43987",billing@keystoneplumbing.example,Ashby County Savings,TEST-ACCT-30961742,30,true
+fernhollow-property-mgmt,V402,Brightwater Electrical Services,"55 Kilowatt Court, Danforth, OH 43992",billing@brightwaterelectric.example,Lakeshore Commerce Bank,TEST-ACCT-58224019,30,true
+fernhollow-property-mgmt,V403,Ashby Valley Power & Light,"PO Box 5100, Wexley, OH 43987",ebill@ashbyvalleypower.example,Lakeshore Commerce Bank,TEST-ACCT-41873302,20,false
+fernhollow-property-mgmt,V404,Corran Municipal Water & Sewer,"Utility Billing Office, 1 Civic Plaza, Danforth, OH 43992",utilitybilling@corranwater.example,Corran County Treasury,TEST-ACCT-10044581,21,false
+fernhollow-property-mgmt,V405,Greenmantle Grounds & Snow,"2875 Old Furnace Road, Wexley, OH 43987",office@greenmantlegrounds.example,Ashby County Savings,TEST-ACCT-66318470,30,true
+fernhollow-property-mgmt,V406,Tidy Turn Cleaning Co.,"14 Bramble Way, Danforth, OH 43992",tidyturn.invoices@tidyturnclean.example,Danforth Community Credit Union,TEST-ACCT-27750136,15,false
+fernhollow-property-mgmt,V407,Hearthstone Maintenance Supply,"1190 Depot Street, Wexley, OH 43987",ar@hearthstonesupply.example,Lakeshore Commerce Bank,TEST-ACCT-83402265,30,false
+fernhollow-property-mgmt,V408,Clearsight Pest Solutions,"PO Box 882, Danforth, OH 43992",billing@csps.example,Danforth Community Credit Union,TEST-ACCT-49120873,30,false
+fernhollow-property-mgmt,V409,Lockwell Locksmith & Access,"6 Tumbler Lane, Wexley, OH 43987",lockwell.office@lockwellaccess.example,Ashby County Savings,TEST-ACCT-72015598,15,false
+fernhollow-property-mgmt,V410,Summit Ridge Elevator Co.,"Unit 4, 300 Hoistway Park, Danforth, OH 43992",accounts@summitridgeelevator.example,Lakeshore Commerce Bank,TEST-ACCT-35580624,30,false
+fernhollow-property-mgmt,V411,Danforth Disposal Services,"800 Landfill Road, Danforth, OH 43992",billing@danforthdisposal.example,Corran Farmers Bank,TEST-ACCT-90237715,20,false
+fernhollow-property-mgmt,V412,Pellham Paint & Flooring,"47 Roller Street, Wexley, OH 43987",accounts@pellhampaint.example,Corran Farmers Bank,TEST-ACCT-15893460,30,true
+fernhollow-property-mgmt,V413,Tri-County Gas Service,"PO Box 2290, Hollis Falls, OH 43981",customercare@tricountygas.example,Lakeshore Commerce Bank,TEST-ACCT-62874401,20,false
+fernhollow-property-mgmt,V414,"Ledgerline Software, Inc.","900 Harbor Tech Center, Floor 5, Port Avery, OH 43970",invoices@ledgerline.example,Lakeshore Commerce Bank,TEST-ACCT-80466127,15,false

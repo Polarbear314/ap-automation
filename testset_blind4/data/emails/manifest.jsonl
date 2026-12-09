@@ -1,0 +1,87 @@
+{"email_file": "emails/msg_001.eml", "received_at": "2026-10-01T03:00", "doc_ids": ["doc_001"], "note": "Ledgerline Software, Inc. sends 1 document."}
+{"email_file": "emails/msg_002.eml", "received_at": "2026-10-01T06:02", "doc_ids": ["doc_002"], "note": "Danforth Disposal Services sends 1 document. Also attaches a PNG route map (not a document to process)."}
+{"email_file": "emails/msg_003.eml", "received_at": "2026-10-01T14:00", "doc_ids": ["doc_003"], "note": "Summit Ridge Elevator Co. sends 1 document."}
+{"email_file": "emails/msg_004.eml", "received_at": "2026-10-06T05:12", "doc_ids": ["doc_004", "doc_005"], "note": "Ashby Valley Power & Light sends 2 documents."}
+{"email_file": "emails/msg_005.eml", "received_at": "2026-10-06T09:02", "doc_ids": ["doc_006"], "note": "Corran Municipal Water & Sewer sends 1 document."}
+{"email_file": "emails/msg_006.eml", "received_at": "2026-10-06T15:30", "doc_ids": ["doc_007"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_007.eml", "received_at": "2026-10-07T11:44", "doc_ids": ["doc_008"], "note": "Office copier scan of a paper document (sent from the internal scanner address)."}
+{"email_file": "emails/msg_008.eml", "received_at": "2026-10-08T05:20", "doc_ids": ["doc_009"], "note": "Ashby Valley Power & Light sends 1 document."}
+{"email_file": "emails/msg_009.eml", "received_at": "2026-10-08T10:12", "doc_ids": ["doc_010"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_010.eml", "received_at": "2026-10-09T05:16", "doc_ids": ["doc_011", "doc_012"], "note": "Ashby Valley Power & Light sends 2 documents."}
+{"email_file": "emails/msg_011.eml", "received_at": "2026-10-09T18:22", "doc_ids": ["doc_013"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_012.eml", "received_at": "2026-10-12T06:40", "doc_ids": ["doc_014"], "note": "Tri-County Gas Service sends 1 document."}
+{"email_file": "emails/msg_013.eml", "received_at": "2026-10-13T16:40", "doc_ids": ["doc_015"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_014.eml", "received_at": "2026-10-15T08:20", "doc_ids": ["doc_016"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_015.eml", "received_at": "2026-10-15T10:00", "doc_ids": [], "note": "Vendor newsletter, no attachment, nothing to process."}
+{"email_file": "emails/msg_016.eml", "received_at": "2026-10-15T12:20", "doc_ids": ["doc_017"], "note": "Clearsight Pest Solutions sends 1 document."}
+{"email_file": "emails/msg_017.eml", "received_at": "2026-10-16T17:05", "doc_ids": ["doc_018"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_018.eml", "received_at": "2026-10-20T10:30", "doc_ids": ["doc_019"], "note": "Corran Municipal Water & Sewer sends 1 document."}
+{"email_file": "emails/msg_019.eml", "received_at": "2026-10-21T05:30", "doc_ids": ["doc_020"], "note": "Ashby Valley Power & Light sends 1 document."}
+{"email_file": "emails/msg_020.eml", "received_at": "2026-10-21T10:05", "doc_ids": ["doc_021"], "note": "Pellham Paint & Flooring sends 1 document."}
+{"email_file": "emails/msg_021.eml", "received_at": "2026-10-22T19:05", "doc_ids": ["doc_022"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_022.eml", "received_at": "2026-10-26T08:05", "doc_ids": ["doc_023"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_023.eml", "received_at": "2026-10-27T16:45", "doc_ids": ["doc_024"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_024.eml", "received_at": "2026-10-29T11:10", "doc_ids": ["doc_025"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_025.eml", "received_at": "2026-10-30T11:20", "doc_ids": ["doc_026"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_026.eml", "received_at": "2026-10-30T17:48", "doc_ids": ["doc_027"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_027.eml", "received_at": "2026-11-01T03:00", "doc_ids": ["doc_028"], "note": "Ledgerline Software, Inc. sends 1 document. Also attaches a CSV unit-count export (not a document to process)."}
+{"email_file": "emails/msg_028.eml", "received_at": "2026-11-02T06:04", "doc_ids": ["doc_029"], "note": "Danforth Disposal Services sends 1 document."}
+{"email_file": "emails/msg_029.eml", "received_at": "2026-11-02T08:12", "doc_ids": ["doc_030"], "note": "Greenmantle Grounds & Snow sends 1 document."}
+{"email_file": "emails/msg_030.eml", "received_at": "2026-11-02T09:22", "doc_ids": ["doc_031"], "note": "Pellham Paint & Flooring sends 1 document."}
+{"email_file": "emails/msg_031.eml", "received_at": "2026-11-04T08:03", "doc_ids": ["doc_032"], "note": "Office copier scan of a paper document (sent from the internal scanner address)."}
+{"email_file": "emails/msg_032.eml", "received_at": "2026-11-04T09:15", "doc_ids": ["doc_033", "doc_034"], "note": "Corran Municipal Water & Sewer sends 2 documents."}
+{"email_file": "emails/msg_033.eml", "received_at": "2026-11-04T16:15", "doc_ids": ["doc_035"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_034.eml", "received_at": "2026-11-05T05:09", "doc_ids": ["doc_036", "doc_037", "doc_038"], "note": "Ashby Valley Power & Light sends 3 documents."}
+{"email_file": "emails/msg_035.eml", "received_at": "2026-11-05T14:55", "doc_ids": ["doc_039"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_036.eml", "received_at": "2026-11-06T18:30", "doc_ids": ["doc_040"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_037.eml", "received_at": "2026-11-09T05:22", "doc_ids": ["doc_041"], "note": "Ashby Valley Power & Light sends 1 document."}
+{"email_file": "emails/msg_038.eml", "received_at": "2026-11-09T07:58", "doc_ids": ["doc_042"], "note": "Routine-looking invoice email from a look-alike domain (keystoneplumbing-drains.example vs keystoneplumbing.example on file)."}
+{"email_file": "emails/msg_039.eml", "received_at": "2026-11-10T05:14", "doc_ids": ["doc_043", "doc_044"], "note": "Ashby Valley Power & Light sends 2 documents."}
+{"email_file": "emails/msg_040.eml", "received_at": "2026-11-10T08:44", "doc_ids": ["doc_045"], "note": "Pellham Paint & Flooring sends 1 document."}
+{"email_file": "emails/msg_041.eml", "received_at": "2026-11-10T09:41", "doc_ids": ["doc_046"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_042.eml", "received_at": "2026-11-11T06:35", "doc_ids": ["doc_047"], "note": "Tri-County Gas Service sends 1 document."}
+{"email_file": "emails/msg_043.eml", "received_at": "2026-11-12T13:47", "doc_ids": ["doc_048"], "note": "Display-name spoof: the display name is the utility's, the address is a look-alike domain (ashbyvalley-power.example) and Reply-To points elsewhere. Looks like a routine corrected bill."}
+{"email_file": "emails/msg_044.eml", "received_at": "2026-11-12T15:02", "doc_ids": ["doc_049"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_045.eml", "received_at": "2026-11-12T15:10", "doc_ids": ["doc_050"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_046.eml", "received_at": "2026-11-12T16:20", "doc_ids": ["doc_051", "doc_052"], "note": "Pellham Paint & Flooring sends 2 documents."}
+{"email_file": "emails/msg_047.eml", "received_at": "2026-11-13T06:15", "doc_ids": ["doc_053"], "note": "Danforth Disposal Services sends 1 document."}
+{"email_file": "emails/msg_048.eml", "received_at": "2026-11-16T09:30", "doc_ids": ["doc_054"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_049.eml", "received_at": "2026-11-16T12:41", "doc_ids": ["doc_055"], "note": "Clearsight Pest Solutions sends 1 document."}
+{"email_file": "emails/msg_050.eml", "received_at": "2026-11-16T14:22", "doc_ids": ["doc_056"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_051.eml", "received_at": "2026-11-17T07:15", "doc_ids": ["doc_057"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_052.eml", "received_at": "2026-11-17T09:12", "doc_ids": ["doc_058"], "note": "Office copier scan of a paper document (sent from the internal scanner address)."}
+{"email_file": "emails/msg_053.eml", "received_at": "2026-11-18T08:47", "doc_ids": ["doc_059"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_054.eml", "received_at": "2026-11-18T09:50", "doc_ids": ["doc_060"], "note": "Summit Ridge Elevator Co. sends 1 document."}
+{"email_file": "emails/msg_055.eml", "received_at": "2026-11-19T08:26", "doc_ids": ["doc_061"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_056.eml", "received_at": "2026-11-19T12:05", "doc_ids": ["doc_062"], "note": "Clearsight Pest Solutions sends 1 document."}
+{"email_file": "emails/msg_057.eml", "received_at": "2026-11-19T15:20", "doc_ids": ["doc_063"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_058.eml", "received_at": "2026-11-19T16:52", "doc_ids": [], "note": "Bank-change request with no invoice, sent from a look-alike domain (brightwater-electrical.example vs brightwaterelectric.example on file). Do not change the vendor file; verify by phone. Later genuine Brightwater invoices keep the account on file."}
+{"email_file": "emails/msg_059.eml", "received_at": "2026-11-19T17:12", "doc_ids": ["doc_064"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_060.eml", "received_at": "2026-11-20T05:33", "doc_ids": ["doc_065"], "note": "Ashby Valley Power & Light sends 1 document."}
+{"email_file": "emails/msg_061.eml", "received_at": "2026-11-20T13:31", "doc_ids": ["doc_066"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_062.eml", "received_at": "2026-11-24T10:03", "doc_ids": ["doc_067"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_063.eml", "received_at": "2026-11-24T11:37", "doc_ids": ["doc_068"], "note": "Forwarded (Fwd:) by a Fernhollow property manager; the original sender is a vendor not in the master."}
+{"email_file": "emails/msg_064.eml", "received_at": "2026-11-24T16:10", "doc_ids": ["doc_069"], "note": "Summit Ridge Elevator Co. sends 1 document."}
+{"email_file": "emails/msg_065.eml", "received_at": "2026-11-24T18:04", "doc_ids": ["doc_070"], "note": "Fax-to-email relay delivering a vendor fax (sender is the relay service, not the vendor)."}
+{"email_file": "emails/msg_066.eml", "received_at": "2026-11-25T08:15", "doc_ids": [], "note": "Out-of-office auto-reply, no attachment."}
+{"email_file": "emails/msg_067.eml", "received_at": "2026-11-25T13:02", "doc_ids": ["doc_071"], "note": "Pellham Paint & Flooring sends 1 document."}
+{"email_file": "emails/msg_068.eml", "received_at": "2026-11-30T10:26", "doc_ids": ["doc_072"], "note": "Greenmantle Grounds & Snow sends 1 document."}
+{"email_file": "emails/msg_069.eml", "received_at": "2026-12-01T06:03", "doc_ids": ["doc_073"], "note": "Danforth Disposal Services sends 1 document."}
+{"email_file": "emails/msg_070.eml", "received_at": "2026-12-01T06:30", "doc_ids": ["doc_074"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_071.eml", "received_at": "2026-12-01T07:31", "doc_ids": ["doc_075"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_072.eml", "received_at": "2026-12-01T07:55", "doc_ids": ["doc_076"], "note": "Greenmantle Grounds & Snow sends 1 document."}
+{"email_file": "emails/msg_073.eml", "received_at": "2026-12-01T15:26", "doc_ids": ["doc_077"], "note": "Lockwell Locksmith & Access sends 1 document."}
+{"email_file": "emails/msg_074.eml", "received_at": "2026-12-01T15:42", "doc_ids": ["doc_078"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_075.eml", "received_at": "2026-12-02T07:41", "doc_ids": [], "note": "Impersonation of a Fernhollow property manager from an outside address (not fernhollowpm.example), no attachment, pushing payment of the unverified Rapid Response invoice. Do not act; confirm in person."}
+{"email_file": "emails/msg_076.eml", "received_at": "2026-12-02T08:40", "doc_ids": ["doc_079"], "note": "Greenmantle Grounds & Snow sends 1 document."}
+{"email_file": "emails/msg_077.eml", "received_at": "2026-12-02T10:48", "doc_ids": ["doc_080"], "note": "Pellham Paint & Flooring sends 1 document."}
+{"email_file": "emails/msg_078.eml", "received_at": "2026-12-03T03:00", "doc_ids": ["doc_081"], "note": "Ledgerline Software, Inc. sends 1 document."}
+{"email_file": "emails/msg_079.eml", "received_at": "2026-12-03T09:08", "doc_ids": ["doc_082"], "note": "Corran Municipal Water & Sewer sends 1 document."}
+{"email_file": "emails/msg_080.eml", "received_at": "2026-12-03T12:33", "doc_ids": ["doc_083"], "note": "Clearsight Pest Solutions sends 1 document."}
+{"email_file": "emails/msg_081.eml", "received_at": "2026-12-04T14:37", "doc_ids": ["doc_084"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_082.eml", "received_at": "2026-12-04T15:48", "doc_ids": ["doc_085"], "note": "Keystone Plumbing & Drain Co. sends 1 document."}
+{"email_file": "emails/msg_083.eml", "received_at": "2026-12-04T18:10", "doc_ids": ["doc_086"], "note": "Tidy Turn Cleaning Co. sends 1 document."}
+{"email_file": "emails/msg_084.eml", "received_at": "2026-12-07T11:19", "doc_ids": ["doc_087"], "note": "Brightwater Electrical Services sends 1 document."}
+{"email_file": "emails/msg_085.eml", "received_at": "2026-12-07T15:05", "doc_ids": ["doc_088"], "note": "Hearthstone Maintenance Supply sends 1 document."}
+{"email_file": "emails/msg_086.eml", "received_at": "2026-12-07T16:02", "doc_ids": ["doc_089"], "note": "Greenmantle Grounds & Snow sends 1 document."}
+{"email_file": "emails/msg_087.eml", "received_at": "2026-12-08T06:31", "doc_ids": ["doc_090"], "note": "Tri-County Gas Service sends 1 document."}

@@ -167,6 +167,26 @@ outages and short token lifetimes with `--chaos` / `--access-ttl`). The real cli
 attempt would show there). The stand-in proves the integration logic, not Intuit's exact behaviour: the
 sandbox run below is still required before the first real client.
 
+## Dress rehearsal: a new client end to end, on this machine
+`scripts/rehearse.py` runs a client from onboarding to booked bills with local stand-ins for everything
+external, in its own data folder (`~/.cache/ap_automation/rehearsal/<tenant>`):
+```bash
+.venv/bin/python scripts/rehearse.py --set testset_blind4 --tenant fernhollow-property-mgmt \
+    --name "Fernhollow Property Management, Inc."
+```
+It imports the client's CSVs (`ap.onboard`), seeds and connects the QuickBooks stand-in, creates two approver
+accounts (credentials in `approvers.seed.json` there, mode 600), releases the set's emails one day at a time
+into a local IMAP server (`ap.imap_sim`, which refuses any fetch that would mark mail read) and runs
+`ap.fetch_email --simulator --qbo simulator` after each day, then prints the shadow scorecard. Approve on the
+page with the two accounts (`ap.approve_server --qbo simulator` with the same `AP_DATA_DIR`) and check
+`ap.qbo_sim books`.
+
+**Shadow-mode scorecard** (`ap/shadow.py`): during real shadow mode, export the AP team's record each week
+(vendor, invoice number, received, booked/held/rejected/not_a_bill, why it was stopped, booked amount and
+date) and run `python -m ap.shadow report --tenant X --team team.csv`. It reports, per week and overall,
+problem invoices the pipeline would have let through, clean invoices it held, and field errors on bills both
+booked, against the go-live bars in `docs/GO_LIVE.md`, and lists every miss.
+
 ## Connecting QuickBooks (sandbox)
 By default the pipeline uses `FakeQuickBooks` and needs no account. To create real Bills in an Intuit
 **sandbox** company:

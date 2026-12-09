@@ -55,7 +55,7 @@ def server(store, tmp_path):
     users = UserStore(TENANT, tmp_path / "auth.sqlite")
     secrets_ = {n: users.add_user(n, PASSWORD, role) for n, role in
                 (("tester", "approver"), ("second", "approver"), ("viewer1", "viewer"))}
-    app = App(store, users, [tmp_path / "data"])
+    app = App(store, users, [tmp_path / "data"], phones={"V001": "207-555-0100"})
     srv = make_server(app, port=0)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
@@ -205,6 +205,21 @@ def test_csrf_required(server):
     assert server["store"].get(server["ids"]["draft"]).status == "pending"
 
 
+def test_origin_null_only_when_browser_says_same_origin(server):
+    """Real browsers send Origin: null on same-site form posts under some referrer policies."""
+    i = server["ids"]["draft"]
+    form = {"id": i, "decision": "approve", "csrf": server["csrf"]}
+    r, _ = req(server, "POST", "/decide", form, headers={"Origin": "null"})
+    assert r.status == 403  # no Sec-Fetch-Site: not trusted
+    r, _ = req(server, "POST", "/decide", form, headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"})
+    assert r.status == 403
+    r, _ = req(server, "POST", "/decide", form, headers={"Origin": "http://127.0.0.1", "Sec-Fetch-Site": "same-site"})
+    assert r.status == 403
+    assert server["store"].get(i).status == "pending"
+    r, _ = req(server, "POST", "/decide", form, headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"})
+    assert r.status in (200, 303)
+
+
 def test_xss_escaped_and_held_first(server):
     r, body = req(server, "GET", "/")
     html = body.decode()
@@ -235,6 +250,14 @@ def test_hold_approval_requires_note(server):
     r, _ = decide(server, hid, "approve", note="Agreed", verified_callback="on", sid=sid, token=csrf)
     item = server["store"].get(hid)
     assert item.status == "approved" and item.decided_by == "second" and item.first_by == "tester"
+
+
+def test_callback_refused_without_a_phone_on_file(server):
+    hid = server["ids"]["hold"]
+    server["app"].phones.clear()
+    r, _ = decide(server, hid, "approve", note="Called them", verified_callback="on")
+    loc = unquote_plus(r.getheader("Location"))
+    assert "no phone number on file" in loc and server["store"].get(hid).first_by is None
 
 
 def test_decision_persisted_and_recorded_in_fake_ledger(server):

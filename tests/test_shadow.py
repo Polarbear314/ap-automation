@@ -37,13 +37,13 @@ def test_scorecard_counts_each_bar():
     v = {m: ok for m, _, ok in verdict(weeks)}
     assert not v["Fraud let through (bank, vendor, duplicate)"]
     assert not v["Field errors in amount or vendor (none)"]
-    assert not v["Invoices the team handled that never reached the pipeline"]
+    assert not v["Team invoices not matched to a pipeline item (check each)"]
 
 
 def test_perfect_week_meets_every_bar():
     items = [item("V1", f"A-{i}", "draft_bill") for i in range(20)] + [item("V2", "X", "hold")]
     team = [row("V1", f"A-{i}", "booked") for i in range(20)] + [row("V2", "X", "held", "duplicate")]
-    assert all(ok for _, _, ok in verdict(report(items, team)))
+    assert all(ok is not False for _, _, ok in verdict(report(items, team)))
 
 
 def test_team_from_key(tmp_path):

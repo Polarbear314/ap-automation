@@ -128,7 +128,7 @@ def make_handler(app: App):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", "same-origin")  # no-referrer makes browsers send Origin: null
             self.send_header("Cache-Control", "no-store")
             if ctype.startswith("text/html"):
                 self.send_header("Content-Security-Policy",
@@ -220,7 +220,13 @@ def make_handler(app: App):
                 return self._error(421, "Unexpected Host header.")
             u = urlsplit(self.path)
             origin = self.headers.get("Origin")
-            if origin and urlsplit(origin).netloc.lower() not in app.allowed_hosts:
+            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+            if fetch_site and fetch_site not in ("same-origin", "none"):
+                return self._error(403, "Cross-origin request refused.")
+            if origin == "null":  # privacy-mode browsers; trusted only if the browser says same-origin
+                if fetch_site != "same-origin":
+                    return self._error(403, "Cross-origin request refused.")
+            elif origin and urlsplit(origin).netloc.lower() not in app.allowed_hosts:
                 return self._error(403, "Cross-origin request refused.")
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -258,6 +264,13 @@ def make_handler(app: App):
                 return self._error(400, "Bad item id.")
             if decision is None:
                 return self._error(400, "Unknown decision.")
+            pending = app.store.get(item_id)
+            if (decision == "approved" and pending is not None and app.store.needs_callback(pending)
+                    and not app.phones.get(pending.vendor_id or "")):
+                return self._redirect("/?" + urlencode({
+                    "err": "no phone number on file for this vendor, so the change cannot be verified by "
+                           "call-back: add the number from the vendor's records to the vendor master first",
+                    "id": item_id}))
             try:
                 item = app.store.decide(item_id, decision, who.name, f.get("note", ""),
                                         verified_callback=f.get("verified_callback") == "on")

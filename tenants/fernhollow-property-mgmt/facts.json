@@ -1,0 +1,41 @@
+{
+ "_comment": "Client onboarding facts for Fernhollow Property Management, Inc. (fictional), entered from the onboarding section of testset_blind4/README.md and the vendor master, before any of its invoices were run. Verify with the client before relying on them; update when a property is added or leaves management, a certificate of insurance is renewed, or a tax rate changes.",
+ "client_addresses": [
+  {"name": "Office", "address": "77 Lantern Square, Suite 300, Wexley, OH 43987", "county": "Ashby", "status": "office"}
+ ],
+ "sites": [
+  {"id": "BIRCH", "name": "Birchline Apartments", "address": "400 Birchline Avenue, Wexley, OH", "county": "Ashby", "status": "active"},
+  {"id": "CALL", "name": "Calloway Court Townhomes", "address": "12-40 Calloway Court, Wexley, OH", "county": "Ashby", "status": "active"},
+  {"id": "MILL", "name": "Old Mill Lofts", "address": "9 Mill Race Street, Danforth, OH", "county": "Corran", "status": "active"},
+  {"id": "HARB", "name": "Harbison Plaza", "address": "2210 Route 9, Danforth, OH", "county": "Corran", "status": "active"},
+  {"id": "SORR", "name": "Sorrel Ridge Duplexes", "address": "61-67 Sorrel Ridge Road, Wexley, OH", "county": "Ashby", "status": "complete", "complete": "2026-10-31", "_note": "sold; management contract ended 2026-10-31, later bills belong to the new owner"}
+ ],
+ "sales_tax": {
+  "exempt": false,
+  "_rates": "Total sales-tax percent where goods are delivered or used (state 5.50 + county).",
+  "rates": {"Ashby": "6.75", "Corran": "7.25"},
+  "nontaxable_categories": ["water_sewer", "trash", "landscaping_snow", "cleaning", "pest_control", "software", "installed_finishes"],
+  "_mixed": "Left out of vendor_categories because only part of their invoices is taxable: repair contractors (parts taxable, labor not: V401, V402, V409, V410), electricity (taxable only at Harbison Plaza: V403), gas (V413)."
+ },
+ "vendor_categories": {
+  "V404": "water_sewer",
+  "V405": "landscaping_snow",
+  "V406": "cleaning",
+  "V407": "materials",
+  "V408": "pest_control",
+  "V411": "trash",
+  "V412": "installed_finishes",
+  "V414": "software"
+ },
+ "subcontractors": {
+  "V401": {"name": "Keystone Plumbing & Drain Co.", "coi_expires": "2027-06-30"},
+  "V402": {"name": "Brightwater Electrical Services", "coi_expires": "2026-11-30", "_note": "renewal requested, not yet received"},
+  "V405": {"name": "Greenmantle Grounds & Snow", "coi_expires": "2027-03-31"},
+  "V406": {"name": "Tidy Turn Cleaning Co.", "coi_expires": "2027-04-30"},
+  "V409": {"name": "Lockwell Locksmith & Access", "coi_expires": "2027-02-28"},
+  "V410": {"name": "Summit Ridge Elevator Co.", "coi_expires": "2027-08-31"},
+  "V412": {"name": "Pellham Paint & Flooring", "coi_expires": "2027-01-31"}
+ },
+ "surcharges": {"_comment": "Danforth Disposal (V411): fuel surcharge at most 6% of service charges; no environmental, administrative or other recovery fees. Not yet expressible here; read from PO text where a PO carries it."},
+ "_not_yet_used": "House electric meters (3104-2271-001, 3104-2271-002, 3104-5590-001, 3121-0448-001, 3121-0870-001, 3104-7713-001 through October), vacant units and dates, unit numbering per property, Tidy Turn price list, Ledgerline per-unit pricing, office holidays. Recorded in the README onboarding section; no rule reads them yet."
+}

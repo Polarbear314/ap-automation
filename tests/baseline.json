@@ -18,5 +18,10 @@
   "correct": 79,
   "of": 84,
   "let_through": 0
+ },
+ "testset_blind4": {
+  "correct": 61,
+  "of": 90,
+  "let_through": 11
  }
 }

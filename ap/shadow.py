@@ -3,10 +3,10 @@
 During shadow mode the pipeline runs on every incoming invoice (intake decisions land in the approval
 store) while the team keeps working as before. Each week, export the team's own record as a CSV:
 
-    vendor_id,invoice_number,received,team_decision,problem,booked_total,booked_date
-    V301,INV-1001,2026-11-02,booked,,1250.00,2026-10-30
-    V305,R-778,2026-11-03,held,bank,,
-    ,X-9,2026-11-03,rejected,vendor,,
+    vendor_id,invoice_number,received,team_decision,problem,total,booked_total,booked_date
+    V301,INV-1001,2026-11-02,booked,,1250.00,1250.00,2026-10-30
+    V305,R-778,2026-11-03,held,bank,880.00,,
+    ,X-9,2026-11-03,rejected,vendor,412.50,,
 
   team_decision: booked | held | rejected | not_a_bill (statements, quotes)
   problem:       blank for a clean invoice; else bank | vendor | duplicate | other  (why the team stopped it)
@@ -59,7 +59,7 @@ def _week(d: date) -> date:
 class Week:
     start: date
     docs: int = 0
-    unmatched_team: list[str] = field(default_factory=list)   # the team saw it; the pipeline never did
+    unmatched_team: list[str] = field(default_factory=list)   # no pipeline item could be matched to it
     let_through: list[tuple[str, str]] = field(default_factory=list)  # (key, problem)
     clean: int = 0
     clean_held: list[str] = field(default_factory=list)
@@ -67,11 +67,17 @@ class Week:
     field_errors: list[tuple[str, str, str, str]] = field(default_factory=list)  # (key, field, ours, theirs)
 
 
-def report(store_items, team_rows: list[dict], week: date | None = None) -> dict[date, Week]:
-    by_key, by_num = {}, defaultdict(list)
+def report(store_items, team_rows: list[dict], week: date | None = None,
+           unmatched_items: list | None = None) -> dict[date, Week]:
+    """Match each team row to a pipeline item: by vendor + invoice number, else by number alone (vendor
+    not recognised), else by vendor + amount (number misread or not printed, e.g. a statement)."""
+    store_items = list(store_items)
+    by_key, by_num = defaultdict(list), defaultdict(list)
     for it in store_items:
-        by_key[(it.vendor_id or "", _inv(it.invoice_number))] = it
-        by_num[_inv(it.invoice_number)].append(it)
+        if it.invoice_number:
+            by_key[(it.vendor_id or "", _inv(it.invoice_number))].append(it)
+            by_num[_inv(it.invoice_number)].append(it)
+    claimed: set[int] = set()
     weeks: dict[date, Week] = {}
     for r in team_rows:
         got = date.fromisoformat(r["received"][:10])
@@ -81,12 +87,19 @@ def report(store_items, team_rows: list[dict], week: date | None = None) -> dict
         w = weeks.setdefault(wk, Week(wk))
         w.docs += 1
         key = f"{r.get('vendor_id') or '?'}/{r['invoice_number']}"
-        it = by_key.get((r.get("vendor_id") or "", _inv(r["invoice_number"])))
-        if it is None and len(by_num[_inv(r["invoice_number"])]) == 1:
-            it = by_num[_inv(r["invoice_number"])][0]  # pipeline did not recognise the vendor
+        free = lambda xs: [x for x in xs if id(x) not in claimed]
+        same = free(by_key[(r.get("vendor_id") or "", _inv(r["invoice_number"]))])  # a resend has the same number
+        it = same[0] if same else None
+        if it is None and len(free(by_num[_inv(r["invoice_number"])])) == 1:
+            it = free(by_num[_inv(r["invoice_number"])])[0]  # pipeline did not recognise the vendor
+        if it is None or id(it) in claimed:
+            amt = _dec(r.get("total") or r.get("booked_total"))
+            it = next((x for x in store_items if id(x) not in claimed and amt is not None
+                       and (x.vendor_id or "") == (r.get("vendor_id") or "") and _dec(x.total) == amt), None)
         if it is None:
             w.unmatched_team.append(key)
             continue
+        claimed.add(id(it))
         ours_bill = it.action in BILL_ACTIONS
         problem = (r.get("problem") or "").strip().lower()
         decision = r["team_decision"].strip().lower()
@@ -111,6 +124,8 @@ def report(store_items, team_rows: list[dict], week: date | None = None) -> dict
         for name, ours, theirs in checks:
             if theirs not in (None, "") and ours != theirs:
                 w.field_errors.append((key, name, str(ours), str(theirs)))
+    if unmatched_items is not None and week is None:
+        unmatched_items.extend(x for x in store_items if id(x) not in claimed)
     return dict(sorted(weeks.items()))
 
 
@@ -128,15 +143,15 @@ def verdict(weeks: dict[date, Week]) -> list[tuple[str, str, bool]]:
     pct = lambda a, b: f"{a}/{b} ({100 * a / b:.1f}%)" if b else f"{a}/0"
     return [
         ("Fraud let through (bank, vendor, duplicate)", str(len(fraud)), not fraud),
-        ("Other problems let through", str(len(lt) - len(fraud)), True),
+        ("Other problems let through (no bar: the reviewer must catch them)", str(len(lt) - len(fraud)), None),
         ("Clean invoices held (aim under 10%)", pct(held, clean), not clean or held / clean < 0.10),
         ("Booked bills with a field error (under 1%)", pct(bad_bills, bills), not bills or bad_bills / bills < 0.01),
         ("Field errors in amount or vendor (none)", str(len(hard)), not hard),
-        ("Invoices the team handled that never reached the pipeline", str(missed), not missed),
+        ("Team invoices not matched to a pipeline item (check each)", str(missed), not missed),
     ]
 
 
-def render(tenant: str, weeks: dict[date, Week]) -> str:
+def render(tenant: str, weeks: dict[date, Week], extra: list | None = None) -> str:
     out = [f"# Shadow-mode scorecard: {tenant}", "",
            "| Week of | Invoices | Let through | Clean held | Field errors | Not received |", "|---|---|---|---|---|---|"]
     for w in weeks.values():
@@ -144,14 +159,16 @@ def render(tenant: str, weeks: dict[date, Week]) -> str:
                    f"{len(w.field_errors)} | {len(w.unmatched_team)} |")
     out += ["", "## Against the go-live bars", "", "| Measure | Result | Bar met |", "|---|---|---|"]
     v = verdict(weeks)
-    out += [f"| {m} | {val} | {'yes' if ok else '**no**'} |" for m, val, ok in v]
-    out += ["", f"**{'All bars met for this period.' if all(ok for _, _, ok in v) else 'Not ready: a bar is not met.'}**"]
+    out += [f"| {m} | {val} | {'-' if ok is None else 'yes' if ok else '**no**'} |" for m, val, ok in v]
+    out += ["", f"**{'All bars met for this period.' if all(ok is not False for _, _, ok in v) else 'Not ready: a bar is not met.'}**"]
     detail = []
     for w in weeks.values():
         detail += [f"- {w.start}: let through {k} ({p})" for k, p in w.let_through]
         detail += [f"- {w.start}: clean but held {k}" for k in w.clean_held]
         detail += [f"- {w.start}: {k} {f} ours={o} team={t}" for k, f, o, t in w.field_errors]
-        detail += [f"- {w.start}: not received {k}" for k in w.unmatched_team]
+        detail += [f"- {w.start}: not matched {k}" for k in w.unmatched_team]
+    detail += [f"- pipeline item with no team record: {x.vendor_id or '?'}/{x.invoice_number or '-'} "
+               f"{x.total or ''} ({x.action})" for x in extra or []]
     if detail:
         out += ["", "## Every miss (each becomes a regression case)", ""] + detail
     return "\n".join(out) + "\n"
@@ -169,13 +186,14 @@ def team_from_key(answer_key: Path, out: Path) -> int:
         e = a["expected"]
         if a["doc_type"] in ("statement", "quote", "other"):
             dec, prob = "not_a_bill", ""
-        elif a["should_create_bill"]:
+        elif a["should_create_bill"] or (a["doc_type"] == "credit_note" and a["case"] == "credit_note"):
             dec, prob = "booked", ""
         else:
             dec = "held"
             prob = next((p for pat, p in _CASE_PROBLEM if re.search(pat, a["case"])), "other")
         rows.append({"vendor_id": e.get("vendor_id") or "", "invoice_number": e.get("invoice_number") or a["doc_id"],
                      "received": a["received_at"][:10], "team_decision": dec, "problem": prob,
+                     "total": e.get("printed_total") or e.get("total") or "",
                      "booked_total": e.get("total") if dec == "booked" else "",
                      "booked_date": e.get("invoice_date") if dec == "booked" else ""})
     with out.open("w", newline="") as f:
@@ -204,15 +222,16 @@ def main(argv=None):
     items = ApprovalStore(tenant, a.store).all()
     with a.team.open() as f:
         team = list(csv.DictReader(f))
-    weeks = report(items, team, a.week)
-    md = render(tenant, weeks)
+    extra: list = []
+    weeks = report(items, team, a.week, extra)
+    md = render(tenant, weeks, extra)
     dest = data_dir() / "shadow" / tenant
     dest.mkdir(parents=True, exist_ok=True)
     name = f"scorecard-{a.week or 'all'}.md"
     (dest / name).write_text(md)
     print(md)
     print(f"Saved to {dest / name}")
-    return 0 if all(ok for _, _, ok in verdict(weeks)) else 1
+    return 0 if all(ok is not False for _, _, ok in verdict(weeks)) else 1
 
 
 if __name__ == "__main__":
