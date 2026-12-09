@@ -1,0 +1,15 @@
+tenant_id,vendor_id,name,address,email,bank_name,bank_account,terms_days,requires_po
+ridgeback-builders,V301,Cobbett & Vane Lumber Co.,"1406 Millrace Road, Sutter's Bend, NC 27999",ar@cobbettvane.example,Piedmont Ledger Bank,TEST-ACCT-30418827,30,true
+ridgeback-builders,V302,Hartsill Ready-Mix Concrete,"Plant 2, 88 Quarry Spur Road, Ostley, NC 27996",dispatch-billing@hartsillmix.example,Tar Fork Savings Bank,TEST-ACCT-77120364,30,true
+ridgeback-builders,V303,Pine Notch Framing LLC,"5 Sawbuck Lane, Calder Gap, NC 27991",office@pinenotchframing.example,Brannock Farmers Credit Union,TEST-ACCT-51906233,30,true
+ridgeback-builders,V304,Tallgrass Electric Inc.,"740 Conduit Way, Unit B, Sutter's Bend, NC 27999",billing@tallgrasselectric.example,Piedmont Ledger Bank,TEST-ACCT-62257910,30,true
+ridgeback-builders,V305,Greyfield Equipment Rental,"3100 Haul Road, Ostley, NC 27996",rentals-ar@greyfieldrents.example,Tar Fork Savings Bank,TEST-ACCT-84403175,30,false
+ridgeback-builders,V306,Brookstone Plumbing & Mechanical,"22 Valve House Road, Ostley, NC 27996",accounts@brookstonepm.example,Brannock Farmers Credit Union,TEST-ACCT-19274406,30,false
+ridgeback-builders,V307,Quillan Fuel & Lube,"900 Depot Street, Calder Gap, NC 27991",tickets@quillanfuel.example,Piedmont Ledger Bank,TEST-ACCT-40052918,15,false
+ridgeback-builders,V308,Kettle County Building & Inspections,"County Services Annex, 15 Courthouse Square, Sutter's Bend, NC 27999",permits@kettlecounty-nc.example,Kettle County Treasury Account,TEST-ACCT-10000844,15,false
+ridgeback-builders,V309,Larchmont Electric Cooperative,"PO Box 410, Ostley, NC 27996",memberbilling@larchmontcoop.example,Tar Fork Savings Bank,TEST-ACCT-26681047,20,false
+ridgeback-builders,V310,Osprey Mutual Insurance Agency,"410 Harbor Exchange, Suite 9, Calder Gap, NC 27991",premiums@ospreymutual.example,Piedmont Ledger Bank,TEST-ACCT-93310582,15,false
+ridgeback-builders,V311,Dunmore & Pratt Engineering,"61 Gantry Row, 2nd Floor, Sutter's Bend, NC 27999",invoices@dunmorepratt.example,Brannock Farmers Credit Union,TEST-ACCT-71588240,30,false
+ridgeback-builders,V312,Sable Ridge Roofing Supply,"12 Slate Yard Road, Calder Gap, NC 27991",orders@sableridgeroof.example,Tar Fork Savings Bank,TEST-ACCT-58830716,30,true
+ridgeback-builders,V313,Wexcombe Portable Sanitation,"PO Box 2207, Ostley, NC 27996",billing@wxsan.example,Piedmont Ledger Bank,TEST-ACCT-37719405,30,false
+ridgeback-builders,V314,Corliss Drywall & Insulation,"17 Trowel Court, Ostley, NC 27996",corlissdrywall.billing@corlissdi.example,Brannock Farmers Credit Union,TEST-ACCT-66042981,30,true
