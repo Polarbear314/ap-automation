@@ -315,7 +315,8 @@ def _printed_forms(kind, val):
         for fmt, _ in DATE_FORMATS:
             padded = d.strftime(fmt)
             yield padded, fmt
-            unpadded = d.strftime(fmt.replace("%d", "%-d").replace("%m", "%-m"))
+            # %-d / %-m are glibc/BSD only; Windows strftime rejects them
+            unpadded = d.strftime(fmt.replace("%d", str(d.day)).replace("%m", str(d.month)))
             if unpadded != padded:
                 yield unpadded, fmt
     else:

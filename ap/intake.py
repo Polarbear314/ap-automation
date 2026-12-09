@@ -90,7 +90,7 @@ def _orient(gray: Image.Image, stem: Path) -> Image.Image:
     """Turn a sideways/upside-down page upright using Tesseract's orientation detection."""
     f = stem.with_name(stem.name + "_osd.png")
     gray.save(f)
-    out = subprocess.run(["tesseract", str(f), "stdout", "--psm", "0"], capture_output=True, text=True)
+    out = subprocess.run(["tesseract", str(f), "stdout", "--psm", "0"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     m = re.search(r"Rotate:\s+(\d+)", out.stdout)
     c = re.search(r"Orientation confidence:\s+([\d.]+)", out.stdout)
     if m and c and int(m.group(1)) and float(c.group(1)) >= 2.0:
@@ -104,7 +104,7 @@ def _read(im: Image.Image, stem: Path) -> tuple[float, str]:
     im.save(f)
     # psm 6: assume a uniform block of text; keeps table rows on one line
     tsv = subprocess.run(["tesseract", str(f), "stdout", "--psm", "6", "tsv"],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
     lines: dict[tuple, list[str]] = {}
     score = 0
     for row in tsv.splitlines()[1:]:

@@ -42,7 +42,9 @@ def run_set(folder: str, tenant: str) -> dict:
                     "--out", str(out)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     shutil.copytree(out / "cache", cache, dirs_exist_ok=True)  # keep new model answers for next time
     score = subprocess.run([PY, "-m", "ap.score", str(out), "--testset", f"{folder}/data", "-v"],
-                           cwd=ROOT, check=True, capture_output=True, text=True).stdout
+                           cwd=ROOT, check=True, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",  # Windows defaults to cp1252
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout
     m = re.search(r"correct (\d+)/(\d+)", score)
     wrong = [ln.strip() for ln in score.splitlines() if ln.strip().startswith("WRONG")]
     let_through = [w for w in wrong if "expected_bill=False got=draft_bill" in w]
