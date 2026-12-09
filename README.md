@@ -23,6 +23,8 @@ brew install tesseract ollama && ollama pull gemma4:e4b     # OCR + local extrac
 | Learned per-vendor parsers (JSON templates, learned from clean LLM extractions) | `templates.py` | no |
 | Vendor matching (exact / lookalike / unknown) | `tenant.py` | no |
 | Validation + fraud rules | `rules.py` | no |
+| Client onboarding facts (`tenants/<id>/facts.json`) and the rules that use them | `facts.py`, `fact_rules.py` | no |
+| Facts read from the page text (job site, work dates, retainage, lien waiver, off-rent, meters, tickets) | `docfacts.py` (called by `normalize.py`) | no |
 | QuickBooks bill / vendor credit: fake client (default) or real QBO API | `qbo.py`, `qbo_client.py`, `qbo_auth.py` | no |
 | Email intake: PDF attachments from the project inbox (IMAP) | `intake_email.py`, `fetch_email.py` | no |
 | Approval queue: every draft and every hold goes to a person (sqlite + `approvals.jsonl`) | `pipeline.py`, `approvals.py` | no |
@@ -60,6 +62,28 @@ flag blocks except `SUSPICIOUS_INSTRUCTIONS` (policy key `warning_flags`).
 `Policy` defaults, keys starting with `_` are comments, and unknown keys are an error. `price_agreements`
 records contracted prices (`{"V002": [{"description": "...", "unit_price": "2600.00", "effective": "2026-11-01"}]}`)
 so an agreed increase isn't flagged.
+
+**Client facts.** `tenants/<tenant_id>/facts.json` (optional; see `ap/facts.py`) records what the AP team
+knows at onboarding: job sites and valid delivery addresses (with county and status), sales-tax rates by
+county and non-taxable vendor categories, subcontractors' insurance expiry dates, retainage % and lien-waiver
+requirements, rental terms, and extra surcharge or change-order approvals not written on POs. Rules that
+use them (each does nothing without its facts):
+
+| Flag | Meaning |
+|---|---|
+| `SHIP_TO_NOT_JOBSITE` | Delivered to an address that is not a job site or the client's office/yard |
+| `TAX_RATE_WRONG` | Printed sales-tax rates don't add up to the rate of the job site's county |
+| `TAX_ON_NONTAXABLE` | Sales tax charged by a vendor whose category is not taxable (services, subcontract labor, permits...) |
+| `COI_EXPIRED` | Subcontractor's certificate of insurance expired before the work dates billed |
+| `BILLED_AFTER_OFF_RENT` | Rental billed through a date after the printed off-rent date |
+| `RETAINAGE_NOT_WITHHELD` | Progress invoice withholds less than the contract retainage (or releases it before completion) |
+| `LIEN_WAIVER_MISSING` | Progress invoice without a signed lien waiver for the amount billed |
+| `CHANGE_ORDER_UNAPPROVED` | Bills a change order not listed on the subcontract PO |
+| `PREVIOUS_BILLED_MISMATCH` | "Previous certificates / previously billed" differs from what was booked on the PO |
+
+Rules that need no facts: `QTY_EXCEEDS_DELIVERED` (quantity above the invoice's own meter readings or
+delivery tickets), `SURCHARGE_NOT_AGREED` (surcharge the PO text excludes or caps), contract price lists on
+POs (`PRICE_CREEP`), and line extension errors (`TOTALS_MISMATCH` when qty × unit price ≠ amount).
 
 **Calibration.** `scripts/calibrate_policy.py --tenant cobalt-ridge --data testset/data` derives thresholds
 from the tenant's paid bills (leave-one-out robust z for `unusual_k`, day gaps between bills for the

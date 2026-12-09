@@ -19,6 +19,7 @@ from .pipeline import Pipeline
 from .qbo import FakeQuickBooks
 from .rules import Policy
 from .templates import TemplateStore
+from .facts import ClientFacts
 from .tenant import TenantData
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,6 +65,8 @@ def main():
         td = TenantData.from_qbo(args.tenant, qbo_client, qbo_cfg.vendor_map, args.testset / "vendors.csv")
     else:
         td = TenantData.from_csvs(args.tenant, args.testset)
+    td.facts = ClientFacts.for_tenant(args.tenant, ROOT)  # tenants/<tenant>/facts.json, else none
+    policy = Policy.for_tenant(args.tenant, ROOT)  # tenants/<tenant>/policy.json, else defaults
     cache = out / "cache" if args.fresh else DATA_DIR / "cache" / "extract"
     # Parsers persist per tenant across runs; a fresh run starts with an empty store inside the run folder.
     tpl_path = (out if args.fresh else DATA_DIR) / "templates" / f"{args.tenant}.json"
@@ -81,8 +84,7 @@ def main():
         from .approvals import ApprovalStore
         store = ApprovalStore(args.tenant, qbo=qbo if qbo_client is not None else None,
                               approval_limit=policy.approval_limit)
-    pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl", store=store,
-                    policy=Policy.for_tenant(args.tenant, ROOT))  # tenants/<tenant>/policy.json, else defaults
+    pipe = Pipeline(td, extractor, qbo, cost, out / "approvals.jsonl", store=store, policy=policy)
 
     if args.source.startswith("folder:"):
         folder = Path(args.source[len("folder:"):]).expanduser()

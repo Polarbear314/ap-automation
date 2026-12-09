@@ -300,6 +300,13 @@ def run_rules(ex: Extracted, raw_text: str, td: TenantData, policy: Policy, rece
     if remit:
         flag("REMIT_ADDRESS_CHANGED", remit)
 
+    # --- client facts (tenants/<id>/facts.json) and quantities the document itself shows as delivered
+    if status == "exact":
+        from .fact_rules import fact_checks
+        po_row = td.pos.get(ex.po_number.strip()) if ex.po_number else None
+        for code, reason in fact_checks(ex, raw_text, td, vendor, po_row, d_inv):
+            flag(code, reason)
+
     if not vendor_id:
         return vendor_id, flags
     history = [b for b in td.bills if b.vendor_id == vendor_id]

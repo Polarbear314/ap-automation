@@ -39,7 +39,13 @@ on file.
 3. **Tenant policy.** Run `scripts/calibrate_policy.py` on the client's paid-bill history. Then set
    by hand the facts it cannot infer: `approval_limit`, `bill_to_names` (legal name and DBAs),
    `sales_tax_exempt`, and contract prices if they are not on the POs.
-4. **QuickBooks sandbox run.** Connect the client's sandbox with `ap.qbo_auth`, approve a handful of
+4. **Client facts.** Write `tenants/<id>/facts.json` (`ap/facts.py` lists the sections): job sites and the
+   client's own addresses with their tax county and status, sales-tax rates and non-taxable vendor
+   categories, subcontractors' insurance expiry dates, retainage % and lien-waiver rules, rental terms.
+   Enter them from the client's records and confirm them with the client, never from invoices. Keep them
+   current: a job that starts or completes, a renewed insurance certificate or a rate change is a facts
+   update, and a stale fact either lets a problem through or holds clean invoices.
+5. **QuickBooks sandbox run.** Connect the client's sandbox with `ap.qbo_auth`, approve a handful of
    documents, and check the Bills, Vendor Credits and attachments in QuickBooks.
 
 ## Shadow mode (recommended: 4–6 weeks or ~300 invoices per client)

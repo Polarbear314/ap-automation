@@ -13,6 +13,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from .facts import ClientFacts
 from .models import LineItem, dec
 
 
@@ -45,6 +46,7 @@ class TenantData:
     pos: dict[str, dict]
     bills: list[Bill] = field(default_factory=list)
     remit_seen: dict = field(default_factory=dict)  # vendor_id -> {remit-address fingerprints on accepted invoices}
+    facts: ClientFacts = field(default_factory=ClientFacts)  # tenants/<id>/facts.json (ap/facts.py)
 
     @classmethod
     def from_csvs(cls, tenant_id: str, folder: Path) -> "TenantData":

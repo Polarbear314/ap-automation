@@ -94,3 +94,188 @@ def test_surcharge_the_po_excludes():
     lines[1] = LineItem("Short-load fee (under 4 cu yd)", D("1"), D("65.00"), D("65.00"))
     assert "SURCHARGE_NOT_AGREED" not in codes(inv(lines, "1830.00", po_number="P-1"),
                                                t=td(pos={"P-1": CONCRETE_PO}))
+
+
+# ---------------------------------------------------------------- client facts (tenants/<id>/facts.json)
+from ap.facts import ClientFacts  # noqa: E402
+from ap.normalize import normalize  # noqa: E402
+
+FACTS = ClientFacts.from_dict({
+    "client_addresses": [{"name": "Office", "address": "10 Yard Road, Millton", "county": "North"}],
+    "sites": [{"id": "101", "name": "Oak house", "address": "5 Oak Lane, Millton", "county": "North"},
+              {"id": "102", "name": "Elm barn", "address": "77 Elm Spur, Fenby", "county": "South"}],
+    "sales_tax": {"rates": {"North": "7.00", "South": "7.50"},
+                  "nontaxable_categories": ["professional_services", "subcontract"]},
+    "vendor_categories": {"V1": "materials", "V2": "professional_services", "V3": "subcontract"},
+    "subcontractors": {"V3": {"coi_expires": "2026-10-31"}},
+    "retainage": {"percent": "10", "categories": ["subcontract"]},
+    "lien_waiver": {"categories": ["subcontract"]},
+    "rental": {"billing_stops_at_off_rent": True},
+})
+
+
+def ftd(**kw):
+    t = td(**kw)
+    t.vendors["V2"] = Vendor("V2", "Dorr Engineering", "ap@dorr.example", "TEST-ACCT-22223333", False)
+    t.vendors["V3"] = Vendor("V3", "Kell Drywall", "ap@kell.example", "TEST-ACCT-33334444", False)
+    t.facts = FACTS
+    return t
+
+
+LUMBER = """INVOICE
+SOLD TO SHIP TO
+Acme Builders
+10 Yard Road
+Millton
+{ship}
+QTY ITEM PRICE EXT
+10 EA Post 4x4 10.00 100.00
+Merchandise 100.00
+State sales tax 5.00% 5.00
+{county} 2.00
+TOTAL 107.00
+"""
+
+
+def _lumber(ship="5 Oak Lane\nMillton", county="North Co. tax 2.00%"):
+    text = LUMBER.format(ship=ship, county=county)
+    ex = inv([LineItem("Post 4x4", D(10), D("10.00"), D("100.00"))], "107.00", tax=D("7.00"))
+    return normalize(ex, text), text
+
+
+def test_ship_to_not_a_job_site():
+    ex, text = _lumber(ship="31 Wicket Hill Road\nMillton")
+    assert "SHIP_TO_NOT_JOBSITE" in codes(ex, text, t=ftd())
+    ex, text = _lumber()
+    assert "SHIP_TO_NOT_JOBSITE" not in codes(ex, text, t=ftd())
+
+
+def test_tax_rate_of_the_wrong_county():
+    ex, text = _lumber(county="South Co. tax 2.50%")
+    assert "TAX_RATE_WRONG" in codes(ex, text, t=ftd())
+    ex, text = _lumber()
+    assert "TAX_RATE_WRONG" not in codes(ex, text, t=ftd())
+
+
+def test_tax_on_professional_services():
+    text = "Oak house\nPrincipal engineer 4.0 185.00 740.00\nSales tax 7.00% 51.80\nTotal due 791.80\n"
+    ex = inv([LineItem("Principal engineer", D(4), D("185.00"), D("740.00"))], "791.80", tax=D("51.80"),
+             vendor_name="Dorr Engineering", vendor_email="ap@dorr.example", bank_account="TEST-ACCT-22223333")
+    assert "TAX_ON_NONTAXABLE" in codes(normalize(ex, text), text, t=ftd())
+    ex = inv([LineItem("Principal engineer", D(4), D("185.00"), D("740.00"))], "740.00",
+             vendor_name="Dorr Engineering", vendor_email="ap@dorr.example", bank_account="TEST-ACCT-22223333")
+    assert "TAX_ON_NONTAXABLE" not in codes(ex, "Principal engineer 4.0 185.00 740.00\n", t=ftd())
+
+
+def _sub(text, total, lines):
+    return inv(lines, total, vendor_name="Kell Drywall", vendor_email="ap@kell.example",
+               bank_account="TEST-ACCT-33334444", invoice_date="2026-10-20")
+
+
+SUB = """Invoice 77
+Date 10/20/2026
+Work dates {dates}
+Jobsite
+5 Oak Lane, Millton
+Hang board 1000 1.00 1,000.00
+Total work 1,000.00
+Less retainage 10% -{ret}
+Amount due {due}
+Insurance: certificate on file - policy period 11/01/2025 - 10/31/2026.
+{waiver}"""
+WAIVER = """CONDITIONAL WAIVER AND RELEASE OF LIEN UPON PROGRESS PAYMENT
+Claimant: Kell Drywall
+Amount of this payment: ${due}
+Signature - Ann Kell Date
+Ann Kell 10/20/2026"""
+
+
+def _sub_doc(dates="10/1/2026 - 10/16/2026", ret="100.00", due="900.00", waiver=True):
+    text = SUB.format(dates=dates, ret=ret, due=due, waiver=WAIVER.format(due=due) if waiver else "")
+    ex = _sub(text, due.replace(",", ""), [LineItem("Hang board", D(1000), D("1.00"), D("1000.00"))])
+    ex.discount = D(ret)
+    return normalize(ex, text), text
+
+
+def test_clean_subcontractor_progress_invoice():
+    ex, text = _sub_doc()
+    got = codes(ex, text, t=ftd())
+    assert not got & {"COI_EXPIRED", "RETAINAGE_NOT_WITHHELD", "LIEN_WAIVER_MISSING", "TOTALS_MISMATCH"}, got
+
+
+def test_insurance_expired_before_the_work_dates():
+    ex, text = _sub_doc(dates="11/2/2026 - 11/20/2026")
+    assert "COI_EXPIRED" in codes(ex, text, t=ftd())
+
+
+def test_retainage_not_withheld_and_waiver_missing():
+    ex, text = _sub_doc(ret="0.00", due="1,000.00", waiver=False)
+    got = codes(ex, text, t=ftd())
+    assert {"RETAINAGE_NOT_WITHHELD", "LIEN_WAIVER_MISSING"} <= got
+
+
+def test_billed_after_off_rent():
+    text = "RENTAL INVOICE\nDate 11/02/26\nBilled from 10/05/26\nBilled through 11/01/26\nOff-rent called {off}\n" \
+           "1 Mini excavator 4-week 2190.00 2,190.00\n"
+    ex = inv([LineItem("Mini excavator", D(1), D("2190.00"), D("2190.00"))], "2190.00", invoice_date="2026-11-02")
+    assert "BILLED_AFTER_OFF_RENT" in codes(ex, text.format(off="10/09/26 #OR-1"), t=ftd())
+    assert "BILLED_AFTER_OFF_RENT" not in codes(ex, text.format(off="-"), t=ftd())
+
+
+def test_quantity_above_meter_and_delivery_tickets():
+    meter = "PRODUCT METER START-END QTY PRICE AMOUNT\nDiesel tank T-2 19,229.5-19,689.5 {q} 3.500 {a}\n"
+    ex = inv([LineItem("Diesel tank T-2", D("640.0"), D("3.500"), D("2240.00"))], "2240.00")
+    assert "QTY_EXCEEDS_DELIVERED" in codes(ex, meter.format(q="640.0", a="2,240.00"))
+    ok = inv([LineItem("Diesel tank T-2", D("460.0"), D("3.500"), D("1610.00"))], "1610.00")
+    assert "QTY_EXCEEDS_DELIVERED" not in codes(ok, meter.format(q="460.0", a="1,610.00"))
+    tickets = "Delivery tickets\nTicket Date Mix Cu yd\nT1 11.12 4000 PSI 10.0\nT2 11.12 4000 PSI 8.0\n" \
+              "Total delivered 18.0\n4000 PSI mix {q} cu yd 176.50 {a}\n"
+    ex = inv([LineItem("4000 PSI mix", D("20.0"), D("176.50"), D("3530.00"))], "3530.00")
+    assert "QTY_EXCEEDS_DELIVERED" in codes(ex, tickets.format(q="20.0", a="3,530.00"))
+    ok = inv([LineItem("4000 PSI mix", D("18.0"), D("176.50"), D("3177.00"))], "3177.00")
+    assert "QTY_EXCEEDS_DELIVERED" not in codes(ok, tickets.format(q="18.0", a="3,177.00"))
+
+
+PAYAPP = """PROGRESS INVOICE
+Invoice K-2
+PO / subcontract P-9
+Line Description Value Prev. billed This invoice % To date
+1 Rough-in 5,000.00 {prev} 2,000.00 100 5,000.00
+CO-0{co} Extra circuit 800.00 0.00 800.00 100 800.00
+Contract value incl. change orders shown 5,800.00
+Total this invoice 2,800.00
+Less 10% retainage -280.00
+AMOUNT DUE THIS INVOICE 2,520.00
+""" + WAIVER.format(due="2,520.00")
+SUB_PO = {"po_number": "P-9", "vendor_id": "V3", "amount": "5800.00", "issued_date": "2026-09-01", "status": "open",
+          "description": "Electrical subcontract. Base 5,000.00 + approved CO-01 extra circuit 800.00. 10% retainage."}
+
+
+def test_payment_application_lines_rebuilt_from_this_period_column():
+    text = PAYAPP.format(prev="3,000.00", co=1)
+    # the model copied contract values instead of this period's work
+    ex = _sub(text, "2520.00", [LineItem("Rough-in", D(1), D("5000.00"), D("5000.00")),
+                                LineItem("CO-01 Extra circuit", D(1), D("800.00"), D("800.00"))])
+    ex = normalize(ex, text)
+    assert [li.amount for li in ex.line_items] == [D("2000.00"), D("800.00")] and ex.discount == D("280.00")
+    assert ex.po_number == "P-9"
+    t = ftd(pos={"P-9": SUB_PO})
+    from ap.tenant import Bill
+    t.bills = [Bill("V3", "K-1", "2026-09-20", D("2700.00"), "history", po_number="P-9")]  # 3,000 less 10%
+    got = codes(ex, text, t=t)
+    assert not got & {"TOTALS_MISMATCH", "CHANGE_ORDER_UNAPPROVED", "PREVIOUS_BILLED_MISMATCH"}, got
+
+
+def test_unapproved_change_order_and_previous_billing_mismatch():
+    text = PAYAPP.format(prev="0.00", co=2)
+    ex = normalize(_sub(text, "2520.00", []), text)
+    t = ftd(pos={"P-9": SUB_PO})
+    from ap.tenant import Bill
+    t.bills = [Bill("V3", "K-1", "2026-09-20", D("2700.00"), "history", po_number="P-9")]
+    got = codes(ex, text, t=t)
+    assert {"CHANGE_ORDER_UNAPPROVED", "PREVIOUS_BILLED_MISMATCH"} <= got
+
+
+def test_no_facts_file_means_no_fact_rules():
+    ex, text = _lumber(ship="31 Wicket Hill Road\nMillton", county="South Co. tax 2.50%")
+    assert not codes(ex, text) & {"SHIP_TO_NOT_JOBSITE", "TAX_RATE_WRONG"}

@@ -47,10 +47,15 @@ class Extracted:
     bank_account: str | None = None
     bill_to: str | None = None  # customer the document is addressed to; None = not extracted
     tax_lines: list = field(default_factory=list)  # [[label, amount]] printed tax lines (set by normalize)
+    # read from the page text by normalize (ap/docfacts.py), not by the model:
+    ship_to: str | None = None  # first delivery / jobsite / service-location street address printed
+    work_start: str | None = None  # ISO; work or service period billed
+    work_end: str | None = None
+    retainage: Decimal | None = None  # retainage withheld on this invoice (subcontractor progress billing)
 
     def to_json(self) -> dict:
         d = asdict(self)
-        for k in ("subtotal", "tax", "shipping", "discount", "total"):
+        for k in ("subtotal", "tax", "shipping", "discount", "total", "retainage"):
             d[k] = None if d[k] is None else str(d[k])
         d["line_items"] = [{k: (str(v) if isinstance(v, Decimal) else v) for k, v in li.items()}
                            for li in d["line_items"]]

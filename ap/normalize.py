@@ -18,7 +18,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .models import Extracted
+from .models import Extracted, LineItem
 
 _MONEY = re.compile(r"(?<![\d.,])\(?-?\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\)?(?![\d%])")
 _TAX_LABEL = re.compile(r"\b(tax(es)?|vat|gst|hst|pst)\b", re.I)
@@ -34,7 +34,35 @@ def normalize(ex: Extracted, text: str, received: date | None = None) -> Extract
     _double_counted(ex)
     _po(ex, text)
     _dates(ex, text, received)
+    _doc_facts(ex, text, received)
     return ex
+
+
+# ---------------------------------------------------------------- fields read from the page (ap/docfacts.py)
+def _doc_facts(ex: Extracted, text: str, received: date | None) -> None:
+    from .docfacts import progress_billing, ship_to_addresses, work_period
+    try:
+        ref = date.fromisoformat(ex.invoice_date) if ex.invoice_date else (received or date.today())
+    except ValueError:
+        ref = received or date.today()
+    ships = ship_to_addresses(text)
+    ex.ship_to = ships[0] if ships else None
+    a, b = work_period(text, ref)
+    ex.work_start, ex.work_end = (a.isoformat() if a else None), (b.isoformat() if b else None)
+    if ex.doc_type != "invoice":
+        return
+    p = progress_billing(text)
+    if p.retainage is not None:
+        ex.retainage = p.retainage
+    # Payment application / progress invoice: the bill is the work done THIS period, less retainage. The model
+    # tends to copy the schedule of values (contract value per line) instead. Rebuild the lines from the
+    # schedule's this-period column, only when that reproduces the printed amount due.
+    if p.lines and ex.total is not None:
+        work = sum((amt for _, amt in p.lines), Decimal(0))
+        ret = p.retainage or Decimal(0)
+        if (p.this_period is None or work == p.this_period) and abs(work - ret - ex.total) <= Decimal("0.02"):
+            ex.line_items = [LineItem(d, Decimal(1), amt, amt) for d, amt in p.lines]
+            ex.subtotal, ex.discount, ex.tax, ex.shipping = work, (ret or None), None, None
 
 
 # ---------------------------------------------------------------- credit notes
@@ -149,13 +177,14 @@ def _double_counted(ex: Extracted) -> None:
 
 
 # ---------------------------------------------------------------- PO number
-_PO_LABEL = re.compile(r"\b(p\.?\s?o\.?|purchase\s+order|order\s*(no\.?|number|#)|your\s+order|cust(omer)?\s+po)"
+_PO_LABEL = re.compile(r"\b(p\.?\s?o\.?(?:\s*/\s*subcontract)?|purchase\s+order|order\s*(no\.?|number|#)|your\s+order|cust(omer)?\s+po)"
                        r"\s*[:#.]?\s*(no\.?|number|#)?\s*[:#]?\s*$", re.I)
 _NOT_PO = re.compile(r"\b(work\s+order|w\.?\s?o\.?|job|ticket|service\s+order|sales\s+order|case|ref(erence)?|"
                      r"account|acct|customer\s+(no|number|#|id)|quote|estimate|contract)\b[^:]*[:#]?\s*$", re.I)
 
 
-_PO_VALUE = re.compile(r"(?i)\b(?:customer\s+|cust\.?\s+|your\s+)?(?:p\.?\s?o\.?|purchase\s+order)\s*(?:no\.?|number|#)?"
+_PO_VALUE = re.compile(r"(?i)\b(?:customer\s+|cust\.?\s+|your\s+)?(?:p\.?\s?o\.?|purchase\s+order)(?:\s*/\s*subcontract)?"
+                       r"\s*(?:no\.?|number|#)?"
                        r"\s*[:#]?\s+([A-Z0-9][A-Z0-9/\-]{2,})\b")
 
 

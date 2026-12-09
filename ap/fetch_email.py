@@ -29,6 +29,7 @@ def build_pipeline(tenant: str, model: str, reference: Path, no_parsers: bool = 
     from .rules import Policy
     from .qbo import FakeQuickBooks
     from .templates import TemplateStore
+    from .facts import ClientFacts
     from .tenant import TenantData
 
     d = data_dir()
@@ -37,6 +38,7 @@ def build_pipeline(tenant: str, model: str, reference: Path, no_parsers: bool = 
     cost = CostLog(out / "cost.jsonl")
     # Vendor master / POs / bill history: test-set CSVs until the real QuickBooks client provides them.
     td = TenantData.from_csvs(tenant, reference)
+    td.facts = ClientFacts.for_tenant(tenant, ROOT)
     templates = None if no_parsers else TemplateStore(d / "templates" / f"{tenant}.json")
     extractor = PipelineExtractor(OllamaLLM(model), cost, d / "cache" / "extract", templates=templates,
                                   identify=td.identify)

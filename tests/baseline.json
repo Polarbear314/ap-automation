@@ -15,8 +15,8 @@
   "let_through": 0
  },
  "testset_blind3": {
-  "correct": 68,
+  "correct": 79,
   "of": 84,
-  "let_through": 7
+  "let_through": 0
  }
 }

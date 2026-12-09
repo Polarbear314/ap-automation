@@ -1,0 +1,54 @@
+{
+ "_comment": "Client onboarding facts for Ridgeback Builders, LLC (fictional), entered from the onboarding section of testset_blind3/README.md and the vendor master. Verify with the client before relying on them; update when a job starts or completes, a certificate of insurance is renewed, or a tax rate changes.",
+ "client_addresses": [
+  {"name": "Office and material yard", "address": "2290 Tanyard Mill Road, Sutter's Bend, NC 27999", "county": "Kettle", "status": "yard"}
+ ],
+ "sites": [
+  {"id": "2604", "name": "Ashcombe residence", "address": "118 Hazelrigg Lane, Sutter's Bend, NC", "county": "Kettle", "status": "active"},
+  {"id": "2607", "name": "Pell Creek duplex, Lots 3-4", "address": "41-43 Pell Creek Court, Ostley, NC", "county": "Kettle", "status": "active"},
+  {"id": "2611", "name": "Merriwether renovation", "address": "9 Juniper Spur, Calder Gap, NC", "county": "Brannock", "status": "active"},
+  {"id": "2615", "name": "Fenn residence", "address": "260 Ridge Walk Drive, Sutter's Bend, NC", "county": "Kettle", "status": "active", "start": "2026-11-02"},
+  {"id": "2598", "name": "Tillery residence", "address": "7 Orchard Knoll, Ostley, NC", "county": "Kettle", "status": "complete", "complete": "2026-09-18", "_note": "certificate of occupancy issued 2026-09-18; held retainage may be released"}
+ ],
+ "sales_tax": {
+  "exempt": false,
+  "_rates": "Total sales-tax percent at the delivery or service address (state 5.00 + county).",
+  "rates": {"Kettle": "7.00", "Brannock": "7.50"},
+  "_fees": "Electricity also carries the county's 1.25% utility franchise fee; it is not sales tax.",
+  "nontaxable_categories": ["labor", "subcontract", "professional_services", "permits", "insurance", "motor_fuel"]
+ },
+ "vendor_categories": {
+  "_comment": "What each vendor sells. Taxable: materials, equipment_rental, electricity, sanitation_rental. Mixed vendors (fuel with DEF/lubricants) are left out of the non-taxable check.",
+  "V301": "materials",
+  "V302": "materials",
+  "V303": "subcontract",
+  "V304": "subcontract",
+  "V305": "equipment_rental",
+  "V306": "subcontract",
+  "V308": "permits",
+  "V309": "electricity",
+  "V310": "insurance",
+  "V311": "professional_services",
+  "V312": "materials",
+  "V313": "sanitation_rental",
+  "V314": "subcontract"
+ },
+ "subcontractors": {
+  "V303": {"name": "Pine Notch Framing LLC", "coi_expires": "2027-03-31"},
+  "V304": {"name": "Tallgrass Electric Inc.", "coi_expires": "2027-01-15"},
+  "V306": {"name": "Brookstone Plumbing & Mechanical", "coi_expires": "2027-05-31"},
+  "V314": {"name": "Corliss Drywall & Insulation", "coi_expires": "2026-10-31", "_note": "renewal requested, not yet received"}
+ },
+ "retainage": {
+  "percent": "10",
+  "categories": ["subcontract"],
+  "_release": "Released only after the job's certificate of occupancy and a final lien waiver."
+ },
+ "lien_waiver": {
+  "categories": ["subcontract"],
+  "_comment": "Every subcontractor progress or payment invoice comes with a signed conditional lien waiver for the amount billed."
+ },
+ "rental": {"billing_stops_at_off_rent": true, "_comment": "Billed in arrears per 4-week cycle; billing stops on the off-rent call."},
+ "surcharges": {"_comment": "Concrete surcharge terms are written on the Hartsill POs and read from there."},
+ "change_orders": {"_comment": "Approved change orders are listed on each subcontract PO and read from there."}
+}
